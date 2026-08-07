@@ -35,7 +35,7 @@ import {
 } from "@/lib/api/v3/ntieb/rules";
 
 export const Route = createFileRoute("/_authenticated/app/import")({
-  head: () => ({ meta: [{ title: "Import (SIE V3)" }] }),
+  head: () => ({ meta: [{ title: "Import · BeautyFlow" }] }),
   component: ImportV3Page,
 });
 
