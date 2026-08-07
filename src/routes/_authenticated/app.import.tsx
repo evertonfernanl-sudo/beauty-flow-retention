@@ -35,7 +35,7 @@ import {
 } from "@/lib/api/v3/ntieb/rules";
 
 export const Route = createFileRoute("/_authenticated/app/import")({
-  head: () => ({ meta: [{ title: "Import (SIE V3)" }] }),
+  head: () => ({ meta: [{ title: "Import · BeautyFlow" }] }),
   component: ImportV3Page,
 });
 
@@ -635,7 +635,7 @@ function ImportV3Page() {
     <div className="space-y-6 max-w-6xl">
       <div>
         <h1 className="text-2xl font-semibold flex items-center gap-2">
-          <Sparkles className="h-6 w-6 text-primary" /> Import (SIE V3)
+          <Sparkles className="h-6 w-6 text-primary" /> Import
         </h1>
         <p className="text-sm text-muted-foreground mt-1">
           Pipeline determinístico em camadas. Modelo Canônico é a fonte operacional;
