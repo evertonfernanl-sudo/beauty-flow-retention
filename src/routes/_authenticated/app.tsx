@@ -38,8 +38,7 @@ const NAV: NavItem[] = [
   { to: "/app", label: "Visão Geral", icon: LayoutDashboard, exact: true },
   { to: "/app/agenda", label: "Agenda", icon: Calendar },
   { to: "/app/clients", label: "Clientes & Recorrência", icon: Users },
-  { to: "/app/sie", label: "Importar Dados", icon: Sparkles },
-  { to: "/app/import", label: "Import (V3)", icon: Sparkles },
+  { to: "/app/import", label: "Import", icon: Sparkles },
   { to: "/app/settings", label: "Configurações", icon: Settings },
 ];
 
@@ -64,7 +63,7 @@ function AppShell() {
     if (profile.role === "owner" || profile.role === "admin") return true;
     if (itemTo === "/app") return !!profile.permissions?.view_dashboard;
     if (itemTo === "/app/clients") return !!profile.permissions?.view_clients;
-    if (itemTo === "/app/sie") return !!profile.permissions?.view_imports;
+    if (itemTo === "/app/import") return !!profile.permissions?.view_imports;
     if (itemTo === "/app/settings") return !!profile.permissions?.view_settings;
     return true; // agenda and recurrence are always allowed
   };
@@ -82,7 +81,11 @@ function AppShell() {
         if (pathname === "/app" && !profile.permissions?.view_dashboard) allowed = false;
         if (pathname.startsWith("/app/clients") && !profile.permissions?.view_clients)
           allowed = false;
-        if (pathname.startsWith("/app/sie") && !profile.permissions?.view_imports) allowed = false;
+        if (
+          (pathname.startsWith("/app/sie") || pathname.startsWith("/app/import")) &&
+          !profile.permissions?.view_imports
+        )
+          allowed = false;
         if (pathname.startsWith("/app/settings") && !profile.permissions?.view_settings)
           allowed = false;
       }
