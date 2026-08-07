@@ -61,19 +61,29 @@ export const requestSystemResetCode = createServerFn({ method: "POST" })
       throw new Error(`Falha ao salvar código de segurança: ${upsertError.message}`);
     }
 
-    // 5) Try to send email via Resend API
-    if (!process.env.RESEND_API_KEY) {
+    // 5) Try to send email via Resend connector gateway
+    const LOVABLE_API_KEY = process.env.LOVABLE_API_KEY;
+    const RESEND_API_KEY = process.env.RESEND_API_KEY;
+
+    if (!LOVABLE_API_KEY) {
       throw new Error(
-        "Chave de API do Resend (RESEND_API_KEY) não configurada no servidor. Adicione-a ao seu arquivo .env para habilitar o envio de e-mails de segurança."
+        "LOVABLE_API_KEY não configurada no servidor. É necessária para envio de e-mails via gateway.",
+      );
+    }
+
+    if (!RESEND_API_KEY) {
+      throw new Error(
+        "Chave de API do Resend (RESEND_API_KEY) não configurada no servidor. Conecte o connector Resend no projeto para habilitar o envio de e-mails de segurança.",
       );
     }
 
     try {
-      const res = await fetch("https://api.resend.com/emails", {
+      const res = await fetch("https://connector-gateway.lovable.dev/resend/emails", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+          Authorization: `Bearer ${LOVABLE_API_KEY}`,
+          "X-Connection-Api-Key": RESEND_API_KEY,
         },
         body: JSON.stringify({
           from: "BeautyFlow <onboarding@resend.dev>",
@@ -98,11 +108,11 @@ export const requestSystemResetCode = createServerFn({ method: "POST" })
 
       if (!res.ok) {
         const errText = await res.text();
-        console.error("Resend API response error:", errText);
+        console.error("Resend gateway response error:", errText);
         throw new Error(`Falha no serviço Resend: ${errText}`);
       }
     } catch (err: any) {
-      console.error("Failed to send email via Resend:", err);
+      console.error("Failed to send email via Resend gateway:", err);
       throw new Error(err.message || "Erro ao enviar e-mail via Resend.");
     }
 
