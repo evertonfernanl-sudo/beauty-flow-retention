@@ -52,7 +52,6 @@ import {
   Mail,
   MessageCircle,
   Phone,
-  Plug,
   Plus,
   Receipt,
   Send,
@@ -100,28 +99,6 @@ const DAYS: { key: Day; label: string }[] = [
   { key: "sun", label: "Domingo" },
 ];
 
-const INTEGRATIONS = [
-  {
-    id: "whatsapp",
-    name: "WhatsApp",
-    icon: MessageCircle,
-    desc: "Mensagens e lembretes automáticos.",
-  },
-  {
-    id: "google_calendar",
-    name: "Google Calendar",
-    icon: Calendar,
-    desc: "Sincronize sua agenda.",
-  },
-  {
-    id: "instagram",
-    name: "Instagram",
-    icon: Instagram,
-    desc: "Conecte sua conta para divulgação.",
-  },
-  { id: "facebook", name: "Facebook", icon: Globe, desc: "Integração com sua página." },
-  { id: "pix", name: "PIX", icon: CreditCard, desc: "Receba pagamentos via PIX." },
-];
 
 function SettingsPage() {
   const { data: profile } = useCurrentProfile();
@@ -168,9 +145,6 @@ function SettingsPage() {
           <TabsTrigger value="plan">
             <Sparkles className="h-3.5 w-3.5 mr-1.5" /> Plano
           </TabsTrigger>
-          <TabsTrigger value="integrations">
-            <Plug className="h-3.5 w-3.5 mr-1.5" /> Integrações
-          </TabsTrigger>
           <TabsTrigger value="security">
             <ShieldCheck className="h-3.5 w-3.5 mr-1.5" /> Segurança
           </TabsTrigger>
@@ -189,9 +163,6 @@ function SettingsPage() {
         <TabsContent value="plan" className="space-y-6">
           <PlanTab companyId={companyId} isOwner={isOwner} qc={qc} />
           <BillingTab companyId={companyId} />
-        </TabsContent>
-        <TabsContent value="integrations">
-          <IntegrationsTab companyId={companyId} canManage={isAdmin} qc={qc} />
         </TabsContent>
         <TabsContent value="security">
           <SecurityTab isAdmin={isAdmin} email={profile?.email} />
