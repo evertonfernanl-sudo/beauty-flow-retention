@@ -52,7 +52,6 @@ import {
   Mail,
   MessageCircle,
   Phone,
-  Plug,
   Plus,
   Receipt,
   Send,
@@ -100,28 +99,6 @@ const DAYS: { key: Day; label: string }[] = [
   { key: "sun", label: "Domingo" },
 ];
 
-const INTEGRATIONS = [
-  {
-    id: "whatsapp",
-    name: "WhatsApp",
-    icon: MessageCircle,
-    desc: "Mensagens e lembretes automáticos.",
-  },
-  {
-    id: "google_calendar",
-    name: "Google Calendar",
-    icon: Calendar,
-    desc: "Sincronize sua agenda.",
-  },
-  {
-    id: "instagram",
-    name: "Instagram",
-    icon: Instagram,
-    desc: "Conecte sua conta para divulgação.",
-  },
-  { id: "facebook", name: "Facebook", icon: Globe, desc: "Integração com sua página." },
-  { id: "pix", name: "PIX", icon: CreditCard, desc: "Receba pagamentos via PIX." },
-];
 
 function SettingsPage() {
   const { data: profile } = useCurrentProfile();
@@ -168,9 +145,6 @@ function SettingsPage() {
           <TabsTrigger value="plan">
             <Sparkles className="h-3.5 w-3.5 mr-1.5" /> Plano
           </TabsTrigger>
-          <TabsTrigger value="integrations">
-            <Plug className="h-3.5 w-3.5 mr-1.5" /> Integrações
-          </TabsTrigger>
           <TabsTrigger value="security">
             <ShieldCheck className="h-3.5 w-3.5 mr-1.5" /> Segurança
           </TabsTrigger>
@@ -189,9 +163,6 @@ function SettingsPage() {
         <TabsContent value="plan" className="space-y-6">
           <PlanTab companyId={companyId} isOwner={isOwner} qc={qc} />
           <BillingTab companyId={companyId} />
-        </TabsContent>
-        <TabsContent value="integrations">
-          <IntegrationsTab companyId={companyId} canManage={isAdmin} qc={qc} />
         </TabsContent>
         <TabsContent value="security">
           <SecurityTab isAdmin={isAdmin} email={profile?.email} />
@@ -1539,71 +1510,6 @@ function BillingTab({ companyId }: { companyId?: string }) {
   );
 }
 
-// ========================== INTEGRATIONS ==========================
-function IntegrationsTab({
-  companyId,
-  canManage,
-  qc,
-}: {
-  companyId?: string;
-  canManage: boolean;
-  qc: any;
-}) {
-  const list = useQuery({
-    enabled: !!companyId,
-    queryKey: ["integrations", companyId],
-    queryFn: async () => {
-      const { data } = await supabase.from("integrations").select("*").eq("company_id", companyId!);
-      return data ?? [];
-    },
-  });
-
-  async function toggle(provider: string, currentlyConnected: boolean) {
-    if (!companyId) return;
-    const newStatus = currentlyConnected ? "DISCONNECTED" : "CONNECTED";
-    await supabase.from("integrations").upsert(
-      {
-        company_id: companyId,
-        provider,
-        status: newStatus,
-        connected_at: currentlyConnected ? null : new Date().toISOString(),
-      } as any,
-      { onConflict: "company_id,provider" },
-    );
-    toast.success(currentlyConnected ? "Integração desconectada" : "Integração conectada");
-    qc.invalidateQueries({ queryKey: ["integrations", companyId] });
-  }
-
-  return (
-    <div className="grid gap-3 md:grid-cols-2">
-      {INTEGRATIONS.map((I) => {
-        const row = list.data?.find((r: any) => r.provider === I.id);
-        const connected = row?.status === "CONNECTED";
-        return (
-          <Card key={I.id} className="p-4 shadow-soft flex items-center gap-3">
-            <div
-              className={`grid h-10 w-10 place-items-center rounded-lg ${connected ? "bg-success/15 text-success" : "bg-secondary text-muted-foreground"}`}
-            >
-              <I.icon className="h-5 w-5" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="font-medium text-sm">{I.name}</p>
-              <p className="text-xs text-muted-foreground">{I.desc}</p>
-            </div>
-            <Button
-              size="sm"
-              variant={connected ? "outline" : "default"}
-              disabled={!canManage}
-              onClick={() => toggle(I.id, connected)}
-            >
-              {connected ? "Desconectar" : "Conectar"}
-            </Button>
-          </Card>
-        );
-      })}
-    </div>
-  );
-}
 
 // ========================== PREFERENCES ==========================
 function PreferencesTab({ companyId, qc }: { companyId?: string; qc: any }) {
