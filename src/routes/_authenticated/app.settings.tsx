@@ -1405,11 +1405,12 @@ function PlanTab({ companyId, isOwner, qc }: { companyId?: string; isOwner: bool
               {canceling ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                  Cancelando...
+                  Excluindo conta...
                 </>
               ) : (
-                "Confirmar Cancelamento e Baixar Backup"
+                "Baixar Backup e Excluir Conta"
               )}
+
             </Button>
           </DialogFooter>
         </DialogContent>
