@@ -1235,9 +1235,14 @@ function PlanTab({ companyId, isOwner, qc }: { companyId?: string; isOwner: bool
       const finalReasonText = `${mappedReason}. Observações: ${cancelFeedback.trim() || "Nenhuma"}`;
       await cancelSubscription({ data: { reason: finalReasonText } });
 
-      toast.success("Assinatura cancelada com sucesso. Seu backup de clientes e agenda foi baixado!");
+      toast.success(
+        "Assinatura cancelada e conta excluída. Seu backup de clientes e agenda foi baixado!",
+      );
       setCancelDialogOpen(false);
-      qc.invalidateQueries({ queryKey: ["subscription", companyId] });
+      qc.clear();
+      await supabase.auth.signOut({ scope: "global" });
+      window.location.href = "/";
+
     } catch (err: any) {
       toast.error(err.message || "Erro ao realizar o cancelamento.");
     } finally {
