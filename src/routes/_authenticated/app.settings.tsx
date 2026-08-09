@@ -1383,9 +1383,15 @@ function PlanTab({ companyId, isOwner, qc }: { companyId?: string; isOwner: bool
               </div>
             </div>
 
-            <div className="p-3 bg-muted/60 rounded-lg border border-primary/10 text-xs leading-relaxed text-muted-foreground">
-              ⚠️ **Importante**: Ao confirmar, sua assinatura será cancelada. O BeautyFlow gerará automaticamente um arquivo PDF para download contendo todos os seus **clientes cadastrados** e **agendamentos futuros em aberto** como backup dos seus dados.
+            <div className="p-3 bg-destructive/10 rounded-lg border border-destructive/20 text-xs leading-relaxed text-muted-foreground">
+              ⚠️ <strong>Ação irreversível</strong>: ao confirmar, sua assinatura será cancelada e a
+              conta da empresa será <strong>excluída definitivamente</strong> — todos os clientes,
+              agendamentos, financeiro, importações e usuários serão apagados e o acesso à
+              plataforma será encerrado imediatamente. Antes disso, o BeautyFlow baixa um PDF de
+              backup com seus <strong>clientes cadastrados</strong> e{" "}
+              <strong>agendamentos futuros em aberto</strong>.
             </div>
+
           </div>
           <DialogFooter className="gap-2 sm:gap-0">
             <Button variant="outline" onClick={() => setCancelDialogOpen(false)} disabled={canceling}>
