@@ -1235,9 +1235,14 @@ function PlanTab({ companyId, isOwner, qc }: { companyId?: string; isOwner: bool
       const finalReasonText = `${mappedReason}. Observações: ${cancelFeedback.trim() || "Nenhuma"}`;
       await cancelSubscription({ data: { reason: finalReasonText } });
 
-      toast.success("Assinatura cancelada com sucesso. Seu backup de clientes e agenda foi baixado!");
+      toast.success(
+        "Assinatura cancelada e conta excluída. Seu backup de clientes e agenda foi baixado!",
+      );
       setCancelDialogOpen(false);
-      qc.invalidateQueries({ queryKey: ["subscription", companyId] });
+      qc.clear();
+      await supabase.auth.signOut({ scope: "global" });
+      window.location.href = "/";
+
     } catch (err: any) {
       toast.error(err.message || "Erro ao realizar o cancelamento.");
     } finally {
@@ -1378,9 +1383,15 @@ function PlanTab({ companyId, isOwner, qc }: { companyId?: string; isOwner: bool
               </div>
             </div>
 
-            <div className="p-3 bg-muted/60 rounded-lg border border-primary/10 text-xs leading-relaxed text-muted-foreground">
-              ⚠️ **Importante**: Ao confirmar, sua assinatura será cancelada. O BeautyFlow gerará automaticamente um arquivo PDF para download contendo todos os seus **clientes cadastrados** e **agendamentos futuros em aberto** como backup dos seus dados.
+            <div className="p-3 bg-destructive/10 rounded-lg border border-destructive/20 text-xs leading-relaxed text-muted-foreground">
+              ⚠️ <strong>Ação irreversível</strong>: ao confirmar, sua assinatura será cancelada e a
+              conta da empresa será <strong>excluída definitivamente</strong> — todos os clientes,
+              agendamentos, financeiro, importações e usuários serão apagados e o acesso à
+              plataforma será encerrado imediatamente. Antes disso, o BeautyFlow baixa um PDF de
+              backup com seus <strong>clientes cadastrados</strong> e{" "}
+              <strong>agendamentos futuros em aberto</strong>.
             </div>
+
           </div>
           <DialogFooter className="gap-2 sm:gap-0">
             <Button variant="outline" onClick={() => setCancelDialogOpen(false)} disabled={canceling}>
@@ -1394,11 +1405,12 @@ function PlanTab({ companyId, isOwner, qc }: { companyId?: string; isOwner: bool
               {canceling ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                  Cancelando...
+                  Excluindo conta...
                 </>
               ) : (
-                "Confirmar Cancelamento e Baixar Backup"
+                "Baixar Backup e Excluir Conta"
               )}
+
             </Button>
           </DialogFooter>
         </DialogContent>
