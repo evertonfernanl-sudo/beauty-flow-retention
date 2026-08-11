@@ -14,6 +14,22 @@ export type ApplyTemporalContextInput = {
   meta?: any;
 };
 
+// Extrai a data que aparece no início de uma linha filtrada (ex.: "2026-01-12 | Total de entradas | ...").
+function extractLeadingDate(rawText: string, parseDate: (s: string) => string | null): string | null {
+  const first = String(rawText || "").split("|")[0]?.trim();
+  if (!first) return null;
+  const candidate = first.match(/^(\d{4}-\d{2}-\d{2}|\d{1,2}[\/\-.]\d{1,2}(?:[\/\-.]\d{2,4})?)/);
+  if (!candidate) return null;
+  const parsed = parseDate(candidate[1]);
+  return parsed && isValidDateString(parsed) ? parsed : null;
+}
+
+// Apenas o encerramento consolidado do extrato invalida o contexto temporal.
+// Resumos diários recorrentes ("total de entradas/saídas") não encerram nada.
+function isStatementClosingSummary(text: string): boolean {
+  return /\b(resumo\s+do\s+per[ií]odo|resumo\s+da\s+movimenta[cç][aã]o|total\s+do\s+per[ií]odo|total\s+geral|totais\s+do\s+per[ií]odo|saldo\s+final)\b/i.test(text);
+}
+
 function isValidDateString(s: string): boolean {
   const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return false;
