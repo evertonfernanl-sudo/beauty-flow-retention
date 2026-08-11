@@ -14,6 +14,17 @@ export type ApplyTemporalContextInput = {
   meta?: any;
 };
 
+// Extrai a data que aparece no início de uma linha filtrada (ex.: "2026-01-12 | Total de entradas | ...").
+function extractLeadingDate(rawText: string, parseDate: (s: string) => string | null): string | null {
+  const first = String(rawText || "").split("|")[0]?.trim();
+  if (!first) return null;
+  const candidate = first.match(/^(\d{4}-\d{2}-\d{2}|\d{1,2}[\/\-.]\d{1,2}(?:[\/\-.]\d{2,4})?)/);
+  if (!candidate) return null;
+  const parsed = parseDate(candidate[1]);
+  return parsed && isValidDateString(parsed) ? parsed : null;
+}
+
+
 function isValidDateString(s: string): boolean {
   const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return false;
@@ -96,19 +107,45 @@ export function applyTemporalContextToBlocks(input: ApplyTemporalContextInput): 
   for (const item of items) {
     if (item.type === "FILTERED_ROW") {
       const category = item.row.category;
-      const text = String(item.row.originalText ?? "").toLowerCase();
+      const rawText = String(item.row.originalText ?? "");
+      const text = rawText.toLowerCase();
+      const filteredPage = item.row.pageNumber ?? context.currentPageNumber;
+
+      // Linhas de resumo diário (ex.: Nubank "Total de entradas/saídas") carregam
+      // a data do dia e funcionam como cabeçalho de grupo. Quando possuem data
+      // válida, elas ATUALIZAM o contexto temporal em vez de invalidá-lo.
+      const dayHeaderDate = extractLeadingDate(rawText, parseDate);
+      if ((category === "SUMMARY" || category === "TOTAL") && dayHeaderDate) {
+        context.lastValidTransactionDate = dayHeaderDate;
+        context.sourceBlockId = `filtered_${filteredPage}_${item.row.physicalLine ?? 0}`;
+        context.sourcePageNumber = filteredPage;
+        context.sourcePhysicalLine = item.row.physicalLine ?? 1;
+        context.sourceKind = "DATE_GROUP_MARKER";
+        context.invalidationReason = null;
+        context.valid = true;
+        temporal_context_updates++;
+        date_group_markers_detected++;
+        consecutiveInheritedCount = 0;
+        continue;
+      }
 
       // Critérios de invalidação por saldos, resumos e totais.
       // IMPORTANTE: NÃO invalidamos por INSTITUTIONAL (agência/conta/CNPJ/titular)
       // nem por METADATA "período", pois em extratos multipágina esses cabeçalhos
       // se repetem em cada página e quebrariam a herança cronológica de datas
-      // entre as páginas. Só o encerramento efetivo (saldo final, resumo, total)
-      // invalida o contexto.
+      // entre as páginas. Também NÃO invalidamos por resumos diários recorrentes
+      // (entradas/saídas do dia): só o encerramento efetivo do extrato invalida.
       if (category === "BALANCE" && /\b(saldo\s+final|saldo\s+em\s+\d{2}\/\d{2}\/\d{2,4}\s*$)\b/i.test(text)) {
         invalidateContext("FINAL_BALANCE");
-      } else if (category === "SUMMARY") {
-        invalidateContext("SUMMARY_BOUNDARY");
-      } else if (category === "TOTAL") {
+      } else if (category === "SUMMARY" || category === "TOTAL") {
+        // Resumo/total sem data própria: se o contexto atual veio de um cabeçalho
+        // de dia na mesma página (ex.: "Total de entradas" do Nubank), este é apenas
+        // o par do mesmo grupo diário e não encerra nada. Caso contrário, invalida.
+        const isSameDayGroupPair =
+          context.sourceKind === "DATE_GROUP_MARKER" && context.sourcePageNumber === filteredPage;
+        if (!isSameDayGroupPair) {
+          invalidateContext("SUMMARY_BOUNDARY");
+        }
         invalidateContext("SUMMARY_BOUNDARY");
       }
       continue;

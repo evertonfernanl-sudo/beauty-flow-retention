@@ -46,22 +46,37 @@ export function evaluateRowQuality(
   const totalKeywords = /\b(total|total de debitos|total de creditos|total movimentado)\b/i;
   const adminKeywords = /\b(agencia|conta|titular|cnpj|cpf|tipo de conta|dados iniciais|dados da conta|dados do cliente|identificacao do cliente|nu pagamentos|extrato gerado dia|valores em r\$|valores expressos|periodo|periodo de|pagina|folha|ultimos lancamentos|movimentacao da conta|bradesco celular|internet banking|sac 0800|atendimento 24h|ouvidoria|central de atendimento|autenticacao eletronica|codigo de verificacao)\b/i;
 
-  if (balanceKeywords.test(desc)) {
-    hardFailures.push("BALANCE_ROW_REACHED_CANONICAL");
-    reasonCodes.push("BALANCE_ROW_REACHED_CANONICAL");
-    reasonsList.push("Linha de saldo residual atingiu o estágio canonical");
-  } else if (summaryKeywords.test(desc)) {
-    hardFailures.push("SUMMARY_ROW_REACHED_CANONICAL");
-    reasonCodes.push("SUMMARY_ROW_REACHED_CANONICAL");
-    reasonsList.push("Linha de resumo residual atingiu o estágio canonical");
-  } else if (totalKeywords.test(desc)) {
-    hardFailures.push("TOTAL_ROW_REACHED_CANONICAL");
-    reasonCodes.push("TOTAL_ROW_REACHED_CANONICAL");
-    reasonsList.push("Linha de total residual atingiu o estágio canonical");
-  } else if (adminKeywords.test(desc)) {
-    hardFailures.push("ADMINISTRATIVE_ROW_REACHED_CANONICAL");
-    reasonCodes.push("ADMINISTRATIVE_ROW_REACHED_CANONICAL");
-    reasonsList.push("Linha administrativa residual atingiu o estágio canonical");
+  // Sinal transacional legítimo: possui valor válido, data resolvida e um padrão
+  // bancário reconhecido (PIX, TED, boleto, cartão...). Nesses casos, palavras como
+  // "Agência"/"Conta"/"Total" aparecem apenas nos dados da contraparte dentro da
+  // descrição e NÃO devem derrubar a linha como resíduo administrativo.
+  const gateDesc = normalizeDescription(desc) || "";
+  const gatePattern = detectTransactionPattern(gateDesc);
+  const hasTransactionSignal =
+    c.amount != null &&
+    c.amount !== 0 &&
+    !!c.transaction_date &&
+    !!gatePattern &&
+    !isSystemPattern(gatePattern);
+
+  if (!hasTransactionSignal) {
+    if (balanceKeywords.test(desc)) {
+      hardFailures.push("BALANCE_ROW_REACHED_CANONICAL");
+      reasonCodes.push("BALANCE_ROW_REACHED_CANONICAL");
+      reasonsList.push("Linha de saldo residual atingiu o estágio canonical");
+    } else if (summaryKeywords.test(desc)) {
+      hardFailures.push("SUMMARY_ROW_REACHED_CANONICAL");
+      reasonCodes.push("SUMMARY_ROW_REACHED_CANONICAL");
+      reasonsList.push("Linha de resumo residual atingiu o estágio canonical");
+    } else if (totalKeywords.test(desc)) {
+      hardFailures.push("TOTAL_ROW_REACHED_CANONICAL");
+      reasonCodes.push("TOTAL_ROW_REACHED_CANONICAL");
+      reasonsList.push("Linha de total residual atingiu o estágio canonical");
+    } else if (adminKeywords.test(desc)) {
+      hardFailures.push("ADMINISTRATIVE_ROW_REACHED_CANONICAL");
+      reasonCodes.push("ADMINISTRATIVE_ROW_REACHED_CANONICAL");
+      reasonsList.push("Linha administrativa residual atingiu o estágio canonical");
+    }
   }
 
   if (!desc) {
