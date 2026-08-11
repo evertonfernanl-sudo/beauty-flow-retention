@@ -140,9 +140,9 @@ export function assembleBlocks(input: BlockAssemblerInput): BlockAssemblerOutput
         kind = "TRANSACTION_START";
         reasonCode = "NEW_VALUE_SINAL";
       } else {
-        // Sem bloco aberto
-        kind = "AMBIGUOUS_BLOCK_LINE";
-        reasonCode = "VALUE_WITHOUT_DATE_OR_BLOCK";
+        // Sem bloco aberto -> inicia nova transação sem data explícita (para herança temporal na Fase 5)
+        kind = "TRANSACTION_START";
+        reasonCode = "VALUE_WITHOUT_DATE_START";
       }
     } else {
       // Sem data e sem valor

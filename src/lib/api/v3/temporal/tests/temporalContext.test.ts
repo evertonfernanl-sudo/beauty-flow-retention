@@ -1,4 +1,5 @@
 import { applyTemporalContextToBlocks } from "../temporalContext";
+import { assembleBlocks } from "../../blocks/blockAssembler";
 import { AssembledBlock, TemporalResolvedBlock } from "../temporalTypes";
 
 function describe(name: string, fn: () => void) {
@@ -1099,5 +1100,42 @@ describe("SIE V3 Temporal Context and Inheritance Test Suite (Fase 5)", () => {
 
     expect(res[0].dateAssignment).toBe("EXPLICIT");
     expect(res[0].dateNormalized).toBe("2026-06-25");
+  });
+
+  test("Teste 33 — Herança de data através de quebra de página via assembleBlocks + applyTemporalContextToBlocks", () => {
+    const bodyMatrix = [
+      ["10/07/2026", "PIX RECEBIDO PAGINA 1", "100,00"],
+      ["", "PIX RECEBIDO INICIO PAGINA 2", "50,00"]
+    ];
+    const lineMetadata = [
+      { pageNumber: 1, physicalLine: 20 },
+      { pageNumber: 2, physicalLine: 1 } // Mudança de página
+    ];
+    const assembled = assembleBlocks({
+      bodyMatrix,
+      dateIdx: 0,
+      valueIdxs: [2],
+      descIdx: 1,
+      parseDate,
+      lineMetadata
+    });
+    expect(assembled.blocks.length).toBe(2);
+    expect(assembled.blocks[1].isAmbiguous).toBe(false);
+
+    const res = applyTemporalContextToBlocks({
+      blocks: assembled.blocks,
+      dateIdx: 0,
+      valueIdxs: [2],
+      descIdx: 1,
+      parseDate,
+      isCoordinateBased: true
+    });
+
+    expect(res.length).toBe(2);
+    expect(res[0].dateAssignment).toBe("EXPLICIT");
+    expect(res[0].dateNormalized).toBe("2026-07-10");
+    expect(res[1].dateAssignment).toBe("INHERITED");
+    expect(res[1].dateReasonCode).toBe("INHERITED_CROSS_PAGE");
+    expect(res[1].dateNormalized).toBe("2026-07-10");
   });
 });

@@ -310,7 +310,7 @@ export function applyTemporalContextToBlocks(input: ApplyTemporalContextInput): 
       if (!context.valid || !context.lastValidTransactionDate) {
         eligible = false;
         reasonCode = "NO_TEMPORAL_CONTEXT";
-      } else if (block.isAmbiguous) {
+      } else if (block.isAmbiguous && !block.ambiguityReasons.includes("VALUE_WITHOUT_DATE_START") && !block.ambiguityReasons.includes("VALUE_WITHOUT_DATE_OR_BLOCK")) {
         eligible = false;
         reasonCode = "AMBIGUOUS_BLOCK";
         inheritance_rejections++;
