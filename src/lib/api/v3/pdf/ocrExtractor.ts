@@ -1,5 +1,6 @@
 import { SupabaseClient } from "@supabase/supabase-js";
 import crypto from "crypto";
+import { extractDate } from "../enrichment/dateExtractor";
 
 export const OCR_PROMPT_VERSION = "v3_ocr_vision_v1";
 export const EXTRACTOR_VERSION = "v3.0.0";
@@ -326,7 +327,14 @@ ATENÇÃO REGRAS OBRIGATÓRIAS:
 
     let txIdx = 1;
     for (const t of transactions) {
-      const dateVal = String(t.date ?? "").trim();
+      const rawDateVal = String(t.date ?? "").trim();
+      let dateVal = extractDate(rawDateVal);
+      if (!dateVal && rawDateVal && /^\d{4}-\d{2}-\d{2}$/.test(rawDateVal)) {
+        dateVal = rawDateVal;
+      }
+      if (!dateVal) {
+        dateVal = "";
+      }
       const descVal = String(t.description ?? "").trim();
       const amountVal = String(t.amount ?? "").trim();
       const debitVal = String(t.debit ?? "").trim();

@@ -1888,6 +1888,10 @@ export async function runPipeline(
         return { rowsInserted: 0, finalState: "FAILED", csvText };
       }
 
+      if (validation.csvText) {
+        csvText = validation.csvText;
+      }
+
       // Downstream Pipeline unificado pós-CSV
       const meta: Record<string, unknown> = {
         source: isImagePdf ? "pdf_ocr" : "pdf_native",

@@ -64,12 +64,17 @@ describe("csvValidator Test Suite", () => {
     expect(res.errors[0].error.includes("colunas")).toBeTrue();
   });
 
-  test("Cenário 5: Erro se data não for YYYY-MM-DD", () => {
-    const csv = `${validHeader}\n14/07/2026;Pix recebido;150,00;;;1000,00;123;Maria;123.456.789-00;11999999999;PIX;1;["1:12"]`;
-    const res = validateCanonicalCsv(csv);
-    expect(res.valid).toBeFalse();
-    expect(res.errors[0].column).toBe("date");
-    expect(res.errors[0].error.includes("Data com formato inválido")).toBeTrue();
+  test("Cenário 5: Auto-normalização de data no formato BR (14/07/2026 -> 2026-07-14) e auto-limpeza de datas parciais (2026-01-XX -> vazio)", () => {
+    const csvBR = `${validHeader}\n14/07/2026;Pix recebido;150,00;;;1000,00;123;Maria;123.456.789-00;11999999999;PIX;1;"[""1:12""]"`;
+    const resBR = validateCanonicalCsv(csvBR);
+    expect(resBR.valid).toBeTrue();
+    expect(resBR.csvText?.includes("2026-07-14")).toBeTrue();
+
+    const csvPartial = `${validHeader}\n2026-01-XX;Pix recebido;150,00;;;1000,00;123;Maria;123.456.789-00;11999999999;PIX;1;"[""1:12""]"`;
+    const resPartial = validateCanonicalCsv(csvPartial);
+    expect(resPartial.valid).toBeTrue();
+    // A data corrompida "2026-01-XX" deve ser limpa para "" permitindo a herança temporal na Fase 5
+    expect(resPartial.csvText?.includes(";Pix recebido;150,00")).toBeTrue();
   });
 
   test("Cenário 6: Sucesso se valor monetário usar ponto decimal", () => {

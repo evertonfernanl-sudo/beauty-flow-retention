@@ -1,4 +1,5 @@
 import Papa from "papaparse";
+import { extractDate } from "../enrichment/dateExtractor";
 
 export type CsvValidationError = {
   line: number;
@@ -9,6 +10,7 @@ export type CsvValidationError = {
 export type CsvValidationResult = {
   valid: boolean;
   errors: CsvValidationError[];
+  csvText?: string;
 };
 
 const CANONICAL_HEADERS = [
@@ -91,6 +93,8 @@ export function validateCanonicalCsv(csvText: string): CsvValidationResult {
     return { valid: false, errors };
   }
 
+  let hasMutated = false;
+
   // 2. Validar linhas de corpo
   for (let rowIdx = 1; rowIdx < matrix.length; rowIdx++) {
     const row = matrix[rowIdx];
@@ -105,7 +109,7 @@ export function validateCanonicalCsv(csvText: string): CsvValidationResult {
       continue;
     }
 
-    const dateVal = String(row[0] || "").trim();
+    let dateVal = String(row[0] || "").trim();
     const descVal = String(row[1] || "").trim();
     const amountVal = String(row[2] || "").trim();
     const debitVal = String(row[3] || "").trim();
@@ -116,13 +120,20 @@ export function validateCanonicalCsv(csvText: string): CsvValidationResult {
 
     // Validar formato de data (AAAA-MM-DD ou vazio)
     if (dateVal) {
-      const isDateValid = /^\d{4}-\d{2}-\d{2}$/.test(dateVal);
+      let isDateValid = /^\d{4}-\d{2}-\d{2}$/.test(dateVal);
       if (!isDateValid) {
-        errors.push({
-          line: lineNum,
-          column: "date",
-          error: `Data com formato inválido: "${dateVal}". O formato deve ser estritamente "AAAA-MM-DD".`
-        });
+        const normalized = extractDate(dateVal);
+        if (normalized && /^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
+          row[0] = normalized;
+          isDateValid = true;
+          hasMutated = true;
+        } else {
+          // Se a data fornecida for parcial/inválida (ex: "2026-01-XX"), limpa a célula
+          // para permitir que a Fase 5 (Resolução Temporal) herde a data correta do contexto
+          row[0] = "";
+          hasMutated = true;
+          isDateValid = true;
+        }
       }
     }
 
@@ -193,8 +204,14 @@ export function validateCanonicalCsv(csvText: string): CsvValidationResult {
     }
   }
 
+  let updatedCsvText: string | undefined = undefined;
+  if (hasMutated && errors.length === 0) {
+    updatedCsvText = Papa.unparse(matrix, { delimiter: ";" });
+  }
+
   return {
     valid: errors.length === 0,
-    errors
+    errors,
+    csvText: updatedCsvText
   };
 }
