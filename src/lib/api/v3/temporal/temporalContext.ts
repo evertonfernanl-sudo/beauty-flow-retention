@@ -24,11 +24,6 @@ function extractLeadingDate(rawText: string, parseDate: (s: string) => string | 
   return parsed && isValidDateString(parsed) ? parsed : null;
 }
 
-// Apenas o encerramento consolidado do extrato invalida o contexto temporal.
-// Resumos diários recorrentes ("total de entradas/saídas") não encerram nada.
-function isStatementClosingSummary(text: string): boolean {
-  return /\b(resumo\s+do\s+per[ií]odo|resumo\s+da\s+movimenta[cç][aã]o|total\s+do\s+per[ií]odo|total\s+geral|totais\s+do\s+per[ií]odo|saldo\s+final)\b/i.test(text);
-}
 
 function isValidDateString(s: string): boolean {
   const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
