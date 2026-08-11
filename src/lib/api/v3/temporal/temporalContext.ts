@@ -137,7 +137,15 @@ export function applyTemporalContextToBlocks(input: ApplyTemporalContextInput): 
       // (entradas/saídas do dia): só o encerramento efetivo do extrato invalida.
       if (category === "BALANCE" && /\b(saldo\s+final|saldo\s+em\s+\d{2}\/\d{2}\/\d{2,4}\s*$)\b/i.test(text)) {
         invalidateContext("FINAL_BALANCE");
-      } else if ((category === "SUMMARY" || category === "TOTAL") && isStatementClosingSummary(text)) {
+      } else if (category === "SUMMARY" || category === "TOTAL") {
+        // Resumo/total sem data própria: se o contexto atual veio de um cabeçalho
+        // de dia na mesma página (ex.: "Total de entradas" do Nubank), este é apenas
+        // o par do mesmo grupo diário e não encerra nada. Caso contrário, invalida.
+        const isSameDayGroupPair =
+          context.sourceKind === "DATE_GROUP_MARKER" && context.sourcePageNumber === filteredPage;
+        if (!isSameDayGroupPair) {
+          invalidateContext("SUMMARY_BOUNDARY");
+        }
         invalidateContext("SUMMARY_BOUNDARY");
       }
       continue;
