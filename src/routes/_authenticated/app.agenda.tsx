@@ -416,6 +416,14 @@ function AgendaPage() {
       (await supabase.from("clients").select("id, name").eq("company_id", companyId!).order("name"))
         .data ?? [],
   });
+
+  const clientsMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of clients.data ?? []) {
+      map.set(c.id, c.name);
+    }
+    return map;
+  }, [clients.data]);
   const services = useQuery({
     enabled: !!companyId,
     queryKey: ["services-options", companyId],
@@ -816,7 +824,7 @@ function AgendaPage() {
             </div>
           </div>
         </div>
-        <TransactionList rows={expensesList.data ?? []} loading={expensesList.isLoading} kind="EXPENSE" />
+        <TransactionList rows={expensesList.data ?? []} loading={expensesList.isLoading} kind="EXPENSE" clientsMap={clientsMap} />
       </Card>
 
       {/* === SECTION 3: RECEITAS === */}
@@ -840,7 +848,7 @@ function AgendaPage() {
             </Button>
           </div>
         </div>
-        <TransactionList rows={incomeList.data ?? []} loading={incomeList.isLoading} kind="INCOME" />
+        <TransactionList rows={incomeList.data ?? []} loading={incomeList.isLoading} kind="INCOME" clientsMap={clientsMap} />
       </Card>
 
       <NewTransactionDialog
@@ -1053,10 +1061,12 @@ function TransactionList({
   rows,
   loading,
   kind,
+  clientsMap,
 }: {
   rows: any[];
   loading: boolean;
   kind: "INCOME" | "EXPENSE";
+  clientsMap?: Map<string, string>;
 }) {
   if (loading) return <p className="text-sm text-muted-foreground py-8 text-center">Carregando…</p>;
   if (!rows.length) {
@@ -1081,19 +1091,41 @@ function TransactionList({
           const apptObj = Array.isArray(appt) ? appt[0] : appt;
           const client = apptObj?.clients;
           const clientObj = Array.isArray(client) ? client[0] : client;
-          const clientName = clientObj?.name;
+
+          const rawClientName =
+            clientObj?.name ||
+            t.client_name ||
+            t.clients?.name ||
+            (t.client_id && clientsMap?.get(t.client_id));
 
           const prov = t.providers;
           const provObj = Array.isArray(prov) ? prov[0] : prov;
           const providerName = provObj?.name;
 
           let personName = "";
+          let subText = "";
+
           if (t.type === "INCOME") {
-            personName = clientName || t.client_name || t.description || t.category || "Cliente";
+            if (rawClientName) {
+              personName = rawClientName;
+              if (t.description && t.description !== rawClientName) {
+                subText = t.description;
+              }
+            } else {
+              personName = t.description || t.category || "Cliente não informado";
+            }
           } else {
-            // Se for despesa, prioriza o nome do cliente se houver vínculo com atendimento,
-            // senão usa o nome do fornecedor, caindo por fim na descrição/categoria.
-            personName = clientName || t.client_name || providerName || t.description || t.category || "Fornecedor";
+            // EXPENSE
+            if (rawClientName) {
+              personName = rawClientName;
+              if (providerName) subText = `Fornecedor: ${providerName}`;
+              else if (t.description) subText = t.description;
+            } else if (providerName) {
+              personName = providerName;
+              if (t.description && t.description !== providerName) subText = t.description;
+            } else {
+              personName = t.description || t.category || "Fornecedor";
+            }
           }
 
           return (
@@ -1104,9 +1136,16 @@ function TransactionList({
               <span className="text-muted-foreground">
                 {new Date(t.transaction_date + "T00:00:00").toLocaleDateString("pt-BR")}
               </span>
-              <span className="font-medium truncate" title={personName}>
-                {personName}
-              </span>
+              <div className="min-w-0">
+                <p className="font-medium truncate" title={personName}>
+                  {personName}
+                </p>
+                {subText && (
+                  <p className="text-xs text-muted-foreground truncate" title={subText}>
+                    {subText}
+                  </p>
+                )}
+              </div>
               <span
                 className={`text-right font-semibold ${t.type === "INCOME" ? "text-success" : "text-destructive"}`}
               >
@@ -1147,6 +1186,7 @@ const txSchema = z.object({
   amount: z.coerce.number().min(0.01).max(1_000_000),
   payment_method: z.string().max(40).optional().or(z.literal("")),
   transaction_date: z.string().min(1),
+  client_id: z.string().uuid().optional().or(z.literal("")),
   provider_id: z.string().uuid().optional().or(z.literal("")),
   account_source: z.string().min(1, "Selecione a fonte/saída"),
   status: z.string().optional(),
@@ -1183,6 +1223,20 @@ function NewTransactionDialog({
     },
   });
 
+  const clientsQuery = useQuery({
+    enabled: !!companyId && open,
+    queryKey: ["clients-select-tx", companyId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("clients")
+        .select("id, name")
+        .eq("company_id", companyId!)
+        .order("name", { ascending: true });
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
   const form = useForm<z.infer<typeof txSchema>>({
     resolver: zodResolver(txSchema),
     defaultValues: {
@@ -1192,6 +1246,7 @@ function NewTransactionDialog({
       amount: 0,
       payment_method: "",
       transaction_date: toISODate(new Date()),
+      client_id: "",
       provider_id: "",
       account_source: "Caixa Banco",
       status: "PAID",
@@ -1214,6 +1269,7 @@ function NewTransactionDialog({
         amount: 0,
         payment_method: "",
         transaction_date: toISODate(new Date()),
+        client_id: "",
         provider_id: "",
         account_source: "Caixa Banco",
         status: "PAID",
@@ -1359,6 +1415,7 @@ function NewTransactionDialog({
         // Se for recorrência (count > 1), as parcelas futuras (i > 0) devem iniciar como pendentes (não pagas)
         const currentStatus = i === 0 ? (v.status || "PAID") : "PENDING";
 
+        const selectedClient = (clientsQuery.data ?? []).find((c) => c.id === v.client_id);
         const { error } = await supabase.from("financial_transactions").insert({
           type: v.type,
           category: v.category,
@@ -1372,7 +1429,9 @@ function NewTransactionDialog({
           status: currentStatus,
           is_personal: v.type === "EXPENSE" ? !!v.is_personal : false,
           revenue_type: v.type === "INCOME" ? (v.revenue_type || "receita") : null,
-        });
+          client_id: v.client_id || null,
+          ...(selectedClient?.name ? { client_name: selectedClient.name } : {}),
+        } as any);
 
         if (error) throw error;
       }
@@ -1416,6 +1475,29 @@ function NewTransactionDialog({
                     <TabsTrigger value="EXPENSE">Despesa</TabsTrigger>
                   </TabsList>
                 </Tabs>
+              )}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label>Cliente (opcional)</Label>
+            <Controller
+              control={form.control}
+              name="client_id"
+              render={({ field }) => (
+                <Select value={field.value || "none"} onValueChange={(v) => field.onChange(v === "none" ? "" : v)}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Selecione um cliente (opcional)" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Nenhum cliente</SelectItem>
+                    {(clientsQuery.data ?? []).map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               )}
             />
           </div>
