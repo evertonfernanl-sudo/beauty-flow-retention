@@ -1119,11 +1119,11 @@ describe("SIE V3 Temporal Context and Inheritance Test Suite (Fase 5)", () => {
       parseDate,
       lineMetadata
     });
-    expect(assembled.blocks.length).toBe(2);
-    expect(assembled.blocks[1].isAmbiguous).toBe(false);
+    expect(assembled.blocks?.length).toBe(2);
+    expect(assembled.blocks![1].isAmbiguous).toBe(false);
 
     const res = applyTemporalContextToBlocks({
-      blocks: assembled.blocks,
+      blocks: assembled.blocks!,
       dateIdx: 0,
       valueIdxs: [2],
       descIdx: 1,
