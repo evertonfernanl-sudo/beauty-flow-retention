@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Sparkles, Upload, Trash2, ShieldCheck, FileText, CheckCircle2, AlertCircle, XCircle, Undo2, Download, ChevronDown, FileSpreadsheet, Image, Loader2 } from "lucide-react";
+import { Sparkles, Upload, Trash2, ShieldCheck, FileText, CheckCircle2, AlertCircle, XCircle, Undo2, Download, ChevronDown, FileSpreadsheet, Image, Loader2, Filter, FilterX, RotateCcw, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -381,8 +381,34 @@ function ImportV3Page() {
   const [converting, setConverting] = useState(false);
   const convertFileRef = useRef<HTMLInputElement>(null);
 
+  const initialFilters = {
+    index: "",
+    client: "",
+    date: "",
+    description: "",
+    amount: "",
+    type: "ALL",
+    confidence: "ALL",
+    status: "ALL",
+  };
+
+  const [filters, setFilters] = useState(initialFilters);
+
+  const resetFilters = () => setFilters(initialFilters);
+
+  const hasActiveFilters =
+    filters.index !== "" ||
+    filters.client !== "" ||
+    filters.date !== "" ||
+    filters.description !== "" ||
+    filters.amount !== "" ||
+    filters.type !== "ALL" ||
+    filters.confidence !== "ALL" ||
+    filters.status !== "ALL";
+
   useEffect(() => {
     setSelectedRowIds([]);
+    setFilters(initialFilters);
   }, [selected]);
 
   const importsQ = useQuery({
@@ -410,6 +436,77 @@ function ImportV3Page() {
       return data ?? [];
     },
     refetchInterval: 4000,
+  });
+
+  const filteredRows = (rowsQ.data ?? []).filter((r: any) => {
+    const c = r.canonical ?? {};
+    const sugg = r.suggestions ?? {};
+
+    if (filters.index.trim()) {
+      const idxStr = String(r.row_index ?? "");
+      if (!idxStr.includes(filters.index.trim())) return false;
+    }
+
+    if (filters.client.trim()) {
+      const searchClient = filters.client.trim().toLowerCase();
+      const rawClient = String(c.client_name ?? "").toLowerCase();
+      const resolvedClient = String(sugg.client?.name ?? "").toLowerCase();
+      if (!rawClient.includes(searchClient) && !resolvedClient.includes(searchClient)) {
+        return false;
+      }
+    }
+
+    if (filters.date.trim()) {
+      const searchDate = filters.date.trim().toLowerCase();
+      const rawDate = String(c.transaction_date ?? "").toLowerCase();
+      const formattedDate = formatDateBr(c.transaction_date).toLowerCase();
+      if (!rawDate.includes(searchDate) && !formattedDate.includes(searchDate)) {
+        return false;
+      }
+    }
+
+    if (filters.description.trim()) {
+      const searchDesc = filters.description.trim().toLowerCase();
+      const desc = String(c.description ?? "").toLowerCase();
+      if (!desc.includes(searchDesc)) return false;
+    }
+
+    if (filters.amount.trim()) {
+      const searchAmt = filters.amount.trim().toLowerCase().replace("r$", "").trim();
+      const amtNum = c.amount != null ? String(c.amount) : "";
+      const formattedAmt = c.amount != null
+        ? Number(c.amount).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }).toLowerCase()
+        : "";
+      if (!amtNum.includes(searchAmt) && !formattedAmt.includes(searchAmt)) {
+        return false;
+      }
+    }
+
+    if (filters.type !== "ALL") {
+      const currentType = sugg.type ?? "";
+      const currentSubtype = sugg.subtype ?? "";
+      const fullTypeKey = `${currentType}:${currentSubtype}`;
+
+      if (filters.type === "INCOME:RECEITA" && fullTypeKey !== "INCOME:RECEITA" && currentSubtype !== "RECEITA" && currentType !== "INCOME") return false;
+      if (filters.type === "INCOME:APORTE" && fullTypeKey !== "INCOME:APORTE" && currentSubtype !== "APORTE") return false;
+      if (filters.type === "EXPENSE:DESPESA_EMPRESA" && fullTypeKey !== "EXPENSE:DESPESA_EMPRESA" && currentSubtype !== "DESPESA_EMPRESA") return false;
+      if (filters.type === "EXPENSE:DESPESA_PESSOAL" && fullTypeKey !== "EXPENSE:DESPESA_PESSOAL" && currentSubtype !== "DESPESA_PESSOAL") return false;
+    }
+
+    if (filters.confidence !== "ALL") {
+      const confVal = r.confidence ?? 0;
+      const level = (r.confidence_level as ConfidenceLevel | null | undefined) ?? toConfidenceLevel(confVal);
+      if (filters.confidence !== level) return false;
+    }
+
+    if (filters.status !== "ALL") {
+      if (filters.status === "applied" && r.status !== "applied") return false;
+      if (filters.status === "skipped" && r.status !== "skipped") return false;
+      if (filters.status === "LINE_FAILED" && r.status !== "LINE_FAILED") return false;
+      if (filters.status === "pending" && (r.status === "applied" || r.status === "skipped" || r.status === "LINE_FAILED")) return false;
+    }
+
+    return true;
   });
 
   const clientsQ = useQuery({
@@ -814,9 +911,30 @@ function ImportV3Page() {
                             </div>
                           </div>
                         ) : (
-                          <span className="text-xs text-muted-foreground font-medium">
-                            {rowsQ.data.length} lançamento{rowsQ.data.length > 1 ? "s" : ""} carregado{rowsQ.data.length > 1 ? "s" : ""}
-                          </span>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs text-muted-foreground font-medium">
+                              {hasActiveFilters ? (
+                                <>
+                                  Exibindo <span className="font-semibold text-foreground">{filteredRows.length}</span> de {rowsQ.data.length} lançamentos
+                                </>
+                              ) : (
+                                <>
+                                  {rowsQ.data.length} lançamento{rowsQ.data.length > 1 ? "s" : ""} carregado{rowsQ.data.length > 1 ? "s" : ""}
+                                </>
+                              )}
+                            </span>
+                            {hasActiveFilters && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={resetFilters}
+                                className="h-7 text-[11px] text-amber-600 hover:text-amber-700 hover:bg-amber-50 gap-1 px-2"
+                                title="Limpar todos os filtros"
+                              >
+                                <RotateCcw className="h-3 w-3" /> Limpar filtros
+                              </Button>
+                            )}
+                          </div>
                         )}
 
                         <DropdownMenu>
@@ -826,14 +944,14 @@ function ImportV3Page() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem className="cursor-pointer gap-2 text-xs" onClick={() => handleExportXlsx(imp, rowsQ.data)}>
-                              <FileSpreadsheet className="h-4 w-4 text-emerald-600" /> Exportar Excel (.xlsx)
+                            <DropdownMenuItem className="cursor-pointer gap-2 text-xs" onClick={() => handleExportXlsx(imp, filteredRows)}>
+                              <FileSpreadsheet className="h-4 w-4 text-emerald-600" /> Exportar Excel (.xlsx) {hasActiveFilters ? "(Filtrados)" : ""}
                             </DropdownMenuItem>
-                            <DropdownMenuItem className="cursor-pointer gap-2 text-xs" onClick={() => handleExportPdf(imp, rowsQ.data)}>
-                              <FileText className="h-4 w-4 text-red-600" /> Exportar PDF (.pdf)
+                            <DropdownMenuItem className="cursor-pointer gap-2 text-xs" onClick={() => handleExportPdf(imp, filteredRows)}>
+                              <FileText className="h-4 w-4 text-red-600" /> Exportar PDF (.pdf) {hasActiveFilters ? "(Filtrados)" : ""}
                             </DropdownMenuItem>
-                            <DropdownMenuItem className="cursor-pointer gap-2 text-xs" onClick={() => handleExportImage(imp, rowsQ.data)}>
-                              <Image className="h-4 w-4 text-blue-600" /> Exportar Imagem (.png)
+                            <DropdownMenuItem className="cursor-pointer gap-2 text-xs" onClick={() => handleExportImage(imp, filteredRows)}>
+                              <Image className="h-4 w-4 text-blue-600" /> Exportar Imagem (.png) {hasActiveFilters ? "(Filtrados)" : ""}
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
@@ -842,34 +960,151 @@ function ImportV3Page() {
                       {/* Tabela com scroll horizontal independente e scroll vertical interno limitado */}
                       <div className="w-full overflow-x-auto max-h-[500px] overflow-y-auto border rounded-md">
                         <table className="w-full text-xs">
-                          <thead className="bg-muted/40 sticky top-0 z-10">
-                            <tr>
-                              <th className="p-2 text-left w-6">
+                          <thead className="bg-muted/40 sticky top-0 z-10 shadow-sm backdrop-blur-sm">
+                            {/* Linha 1: Títulos das Colunas */}
+                            <tr className="border-b">
+                              <th className="p-2 text-left w-6 align-middle">
                                 <input 
                                   type="checkbox" 
-                                  checked={(rowsQ.data ?? []).length > 0 && selectedRowIds.length === (rowsQ.data ?? []).filter(r => r.status !== 'applied').length}
+                                  checked={filteredRows.length > 0 && selectedRowIds.length === filteredRows.filter(r => r.status !== 'applied').length}
                                   onChange={(e) => {
                                     if (e.target.checked) {
-                                      setSelectedRowIds((rowsQ.data ?? []).filter(r => r.status !== 'applied').map(r => r.id));
+                                      setSelectedRowIds(filteredRows.filter(r => r.status !== 'applied').map(r => r.id));
                                     } else {
                                       setSelectedRowIds([]);
                                     }
                                   }}
                                 />
                               </th>
-                              <th className="p-2 text-left">#</th>
-                              <th className="p-2 text-left">Cliente</th>
-                              <th className="p-2 text-left w-24">Data</th>
-                              <th className="p-2 text-left w-24">Descrição</th>
-                              <th className="p-2 text-right">Valor</th>
-                              <th className="p-2 text-left">Tipo</th>
-                              <th className="p-2 text-center">Conf.</th>
-                              <th className="p-2 text-left">Status</th>
-                              <th className="p-2"></th>
+                              <th className="p-2 text-left align-middle w-14 font-semibold text-muted-foreground">#</th>
+                              <th className="p-2 text-left align-middle font-semibold text-muted-foreground">Cliente</th>
+                              <th className="p-2 text-left align-middle w-28 font-semibold text-muted-foreground">Data</th>
+                              <th className="p-2 text-left align-middle w-36 font-semibold text-muted-foreground">Descrição</th>
+                              <th className="p-2 text-right align-middle w-28 font-semibold text-muted-foreground">Valor</th>
+                              <th className="p-2 text-left align-middle w-32 font-semibold text-muted-foreground">Tipo</th>
+                              <th className="p-2 text-center align-middle w-24 font-semibold text-muted-foreground">Conf.</th>
+                              <th className="p-2 text-left align-middle w-28 font-semibold text-muted-foreground">Status</th>
+                              <th className="p-2 align-middle text-right w-24">
+                                {hasActiveFilters && (
+                                  <Button 
+                                    size="sm" 
+                                    variant="ghost" 
+                                    onClick={resetFilters} 
+                                    className="h-6 px-1 text-[10px] text-amber-600 hover:text-amber-700" 
+                                    title="Limpar todos os filtros"
+                                  >
+                                    <FilterX className="h-3 w-3 mr-0.5" /> Limpar
+                                  </Button>
+                                )}
+                              </th>
+                            </tr>
+
+                            {/* Linha 2: Campos de Filtro nos Cabeçalhos */}
+                            <tr className="bg-muted/20 border-b">
+                              <td className="p-1.5 text-center align-middle">
+                                <Filter className="h-3.5 w-3.5 text-muted-foreground/60 mx-auto" />
+                              </td>
+                              <td className="p-1.5 align-middle">
+                                <input 
+                                  type="text" 
+                                  placeholder="#" 
+                                  className="w-full h-7 px-1.5 py-0.5 text-[11px] border rounded bg-background text-foreground focus:ring-1 focus:ring-primary focus:outline-none"
+                                  value={filters.index}
+                                  onChange={(e) => setFilters(f => ({ ...f, index: e.target.value }))}
+                                />
+                              </td>
+                              <td className="p-1.5 align-middle">
+                                <input 
+                                  type="text" 
+                                  placeholder="Filtrar cliente..." 
+                                  className="w-full h-7 px-1.5 py-0.5 text-[11px] border rounded bg-background text-foreground focus:ring-1 focus:ring-primary focus:outline-none"
+                                  value={filters.client}
+                                  onChange={(e) => setFilters(f => ({ ...f, client: e.target.value }))}
+                                />
+                              </td>
+                              <td className="p-1.5 align-middle">
+                                <input 
+                                  type="text" 
+                                  placeholder="Filtrar data..." 
+                                  className="w-full h-7 px-1.5 py-0.5 text-[11px] border rounded bg-background text-foreground focus:ring-1 focus:ring-primary focus:outline-none"
+                                  value={filters.date}
+                                  onChange={(e) => setFilters(f => ({ ...f, date: e.target.value }))}
+                                />
+                              </td>
+                              <td className="p-1.5 align-middle">
+                                <input 
+                                  type="text" 
+                                  placeholder="Filtrar descrição..." 
+                                  className="w-full h-7 px-1.5 py-0.5 text-[11px] border rounded bg-background text-foreground focus:ring-1 focus:ring-primary focus:outline-none"
+                                  value={filters.description}
+                                  onChange={(e) => setFilters(f => ({ ...f, description: e.target.value }))}
+                                />
+                              </td>
+                              <td className="p-1.5 align-middle">
+                                <input 
+                                  type="text" 
+                                  placeholder="Filtrar valor..." 
+                                  className="w-full h-7 px-1.5 py-0.5 text-[11px] text-right border rounded bg-background text-foreground focus:ring-1 focus:ring-primary focus:outline-none"
+                                  value={filters.amount}
+                                  onChange={(e) => setFilters(f => ({ ...f, amount: e.target.value }))}
+                                />
+                              </td>
+                              <td className="p-1.5 align-middle">
+                                <select 
+                                  className="w-full h-7 px-1 py-0.5 text-[11px] border rounded bg-background text-foreground focus:ring-1 focus:ring-primary focus:outline-none cursor-pointer"
+                                  value={filters.type}
+                                  onChange={(e) => setFilters(f => ({ ...f, type: e.target.value }))}
+                                >
+                                  <option value="ALL">Todos os Tipos</option>
+                                  <option value="INCOME:RECEITA">Receita</option>
+                                  <option value="INCOME:APORTE">Aporte</option>
+                                  <option value="EXPENSE:DESPESA_EMPRESA">Despesa Empresa</option>
+                                  <option value="EXPENSE:DESPESA_PESSOAL">Despesa Pessoal</option>
+                                </select>
+                              </td>
+                              <td className="p-1.5 align-middle">
+                                <select 
+                                  className="w-full h-7 px-1 py-0.5 text-[11px] border rounded bg-background text-foreground focus:ring-1 focus:ring-primary focus:outline-none cursor-pointer"
+                                  value={filters.confidence}
+                                  onChange={(e) => setFilters(f => ({ ...f, confidence: e.target.value }))}
+                                >
+                                  <option value="ALL">Todas Confianças</option>
+                                  <option value="ALTA">Alta</option>
+                                  <option value="MEDIA">Média</option>
+                                  <option value="BAIXA">Baixa</option>
+                                  <option value="MUITO_BAIXA">Muito Baixa</option>
+                                </select>
+                              </td>
+                              <td className="p-1.5 align-middle">
+                                <select 
+                                  className="w-full h-7 px-1 py-0.5 text-[11px] border rounded bg-background text-foreground focus:ring-1 focus:ring-primary focus:outline-none cursor-pointer"
+                                  value={filters.status}
+                                  onChange={(e) => setFilters(f => ({ ...f, status: e.target.value }))}
+                                >
+                                  <option value="ALL">Todos Status</option>
+                                  <option value="pending">Pendente</option>
+                                  <option value="applied">Aplicado</option>
+                                  <option value="skipped">Ignorado</option>
+                                  <option value="LINE_FAILED">Falha</option>
+                                </select>
+                              </td>
+                              <td className="p-1.5 align-middle"></td>
                             </tr>
                           </thead>
                           <tbody>
-                            {(rowsQ.data ?? []).map((r: any) => {
+                            {filteredRows.length === 0 ? (
+                              <tr>
+                                <td colSpan={10} className="p-6 text-center text-muted-foreground text-xs">
+                                  Nenhum lançamento encontrado para os filtros aplicados.
+                                  {hasActiveFilters && (
+                                    <Button size="sm" variant="link" onClick={resetFilters} className="text-xs ml-2 h-auto p-0 text-primary">
+                                      Limpar filtros
+                                    </Button>
+                                  )}
+                                </td>
+                              </tr>
+                            ) : (
+                              filteredRows.map((r: any) => {
                               const c = r.canonical ?? {};
                               const sugg = r.suggestions ?? {};
                               const isSkipped = r.status === "skipped";
@@ -1059,8 +1294,9 @@ function ImportV3Page() {
                                     )}
                                   </td>
                                 </tr>
-                              );
-                            })}
+                               );
+                             })
+                            )}
                           </tbody>
                         </table>
                       </div>
