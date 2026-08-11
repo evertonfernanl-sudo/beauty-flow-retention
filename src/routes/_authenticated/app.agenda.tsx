@@ -43,6 +43,8 @@ import {
   Share2,
   MoreVertical,
   MessageCircle,
+  ArrowUpDown,
+  Filter,
 } from "lucide-react";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -1068,6 +1070,129 @@ function TransactionList({
   kind: "INCOME" | "EXPENSE";
   clientsMap?: Map<string, string>;
 }) {
+  const [dateFilter, setDateFilter] = useState("");
+  const [personFilter, setPersonFilter] = useState("");
+  const [minAmount, setMinAmount] = useState<number | undefined>(undefined);
+  const [maxAmount, setMaxAmount] = useState<number | undefined>(undefined);
+
+  const [sortField, setSortField] = useState<"date" | "person" | "amount" | null>(null);
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
+
+  function toggleSort(field: "date" | "person" | "amount") {
+    if (sortField === field) {
+      if (sortOrder === "desc") setSortOrder("asc");
+      else {
+        setSortField(null);
+        setSortOrder("desc");
+      }
+    } else {
+      setSortField(field);
+      setSortOrder("desc");
+    }
+  }
+
+  // Process rows to extract client/provider name, formatted date, and numeric amount
+  const processedRows = useMemo(() => {
+    return rows.map((t: any) => {
+      const appt = t.appointments;
+      const apptObj = Array.isArray(appt) ? appt[0] : appt;
+      const client = apptObj?.clients;
+      const clientObj = Array.isArray(client) ? client[0] : client;
+
+      const rawClientName =
+        clientObj?.name ||
+        t.client_name ||
+        t.clients?.name ||
+        (t.client_id && clientsMap?.get(t.client_id));
+
+      const prov = t.providers;
+      const provObj = Array.isArray(prov) ? prov[0] : prov;
+      const providerName = provObj?.name;
+
+      let personName = "";
+      let subText = "";
+
+      if (t.type === "INCOME") {
+        if (rawClientName) {
+          personName = rawClientName;
+          if (t.description && t.description !== rawClientName) {
+            subText = t.description;
+          }
+        } else {
+          personName = t.description || t.category || "Cliente não informado";
+        }
+      } else {
+        // EXPENSE
+        if (rawClientName) {
+          personName = rawClientName;
+          if (providerName) subText = `Fornecedor: ${providerName}`;
+          else if (t.description) subText = t.description;
+        } else if (providerName) {
+          personName = providerName;
+          if (t.description && t.description !== providerName) subText = t.description;
+        } else {
+          personName = t.description || t.category || "Fornecedor";
+        }
+      }
+
+      const dateStr = t.transaction_date
+        ? new Date(t.transaction_date + "T00:00:00").toLocaleDateString("pt-BR")
+        : "";
+
+      return {
+        ...t,
+        personName,
+        subText,
+        dateStr,
+        numAmount: Number(t.amount ?? 0),
+      };
+    });
+  }, [rows, clientsMap]);
+
+  // Apply filtering
+  const filteredRows = useMemo(() => {
+    return processedRows.filter((r) => {
+      if (dateFilter.trim()) {
+        const df = dateFilter.trim().toLowerCase();
+        if (!r.dateStr.toLowerCase().includes(df) && !(r.transaction_date || "").includes(df)) {
+          return false;
+        }
+      }
+      if (personFilter.trim()) {
+        const pf = personFilter.trim().toLowerCase();
+        const matchesName = r.personName.toLowerCase().includes(pf);
+        const matchesSub = r.subText.toLowerCase().includes(pf);
+        const matchesCategory = (r.category || "").toLowerCase().includes(pf);
+        if (!matchesName && !matchesSub && !matchesCategory) {
+          return false;
+        }
+      }
+      if (minAmount !== undefined && !isNaN(minAmount) && r.numAmount < minAmount) {
+        return false;
+      }
+      if (maxAmount !== undefined && !isNaN(maxAmount) && r.numAmount > maxAmount) {
+        return false;
+      }
+      return true;
+    });
+  }, [processedRows, dateFilter, personFilter, minAmount, maxAmount]);
+
+  // Apply sorting
+  const finalRows = useMemo(() => {
+    if (!sortField) return filteredRows;
+    return [...filteredRows].sort((a, b) => {
+      let cmp = 0;
+      if (sortField === "date") {
+        cmp = (a.transaction_date || "").localeCompare(b.transaction_date || "");
+      } else if (sortField === "person") {
+        cmp = a.personName.localeCompare(b.personName, "pt-BR");
+      } else if (sortField === "amount") {
+        cmp = a.numAmount - b.numAmount;
+      }
+      return sortOrder === "asc" ? cmp : -cmp;
+    });
+  }, [filteredRows, sortField, sortOrder]);
+
   if (loading) return <p className="text-sm text-muted-foreground py-8 text-center">Carregando…</p>;
   if (!rows.length) {
     return (
@@ -1081,87 +1206,234 @@ function TransactionList({
       </div>
     );
   }
-  const total = rows.reduce((s, r) => s + Number(r.amount ?? 0), 0);
+
+  const total = finalRows.reduce((s, r) => s + r.numAmount, 0);
+  const hasActiveFilters = !!(dateFilter || personFilter || minAmount !== undefined || maxAmount !== undefined);
+
   return (
-    <>
-      <ul className="divide-y">
-        {rows.map((t: any) => {
-          // Resolve appointments and clients safely handling both object and array formats
-          const appt = t.appointments;
-          const apptObj = Array.isArray(appt) ? appt[0] : appt;
-          const client = apptObj?.clients;
-          const clientObj = Array.isArray(client) ? client[0] : client;
-
-          const rawClientName =
-            clientObj?.name ||
-            t.client_name ||
-            t.clients?.name ||
-            (t.client_id && clientsMap?.get(t.client_id));
-
-          const prov = t.providers;
-          const provObj = Array.isArray(prov) ? prov[0] : prov;
-          const providerName = provObj?.name;
-
-          let personName = "";
-          let subText = "";
-
-          if (t.type === "INCOME") {
-            if (rawClientName) {
-              personName = rawClientName;
-              if (t.description && t.description !== rawClientName) {
-                subText = t.description;
-              }
-            } else {
-              personName = t.description || t.category || "Cliente não informado";
-            }
-          } else {
-            // EXPENSE
-            if (rawClientName) {
-              personName = rawClientName;
-              if (providerName) subText = `Fornecedor: ${providerName}`;
-              else if (t.description) subText = t.description;
-            } else if (providerName) {
-              personName = providerName;
-              if (t.description && t.description !== providerName) subText = t.description;
-            } else {
-              personName = t.description || t.category || "Fornecedor";
-            }
-          }
-
-          return (
-            <li
-              key={t.id}
-              className="py-3 grid grid-cols-[100px_1fr_120px] items-center gap-3 text-sm"
+    <div className="space-y-3">
+      {/* Cabeçalho da Tabela com Filtros e Ordenação */}
+      <div className="border rounded-lg overflow-hidden bg-background shadow-xs">
+        <div className="grid grid-cols-[100px_1fr_120px] items-center gap-3 py-2.5 px-3 bg-muted/40 border-b text-xs font-semibold text-muted-foreground select-none">
+          {/* Cabeçalho 1: Data */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => toggleSort("date")}
+              className="flex items-center gap-1 hover:text-foreground transition-colors focus:outline-none"
+              title="Ordenar por data"
             >
-              <span className="text-muted-foreground">
-                {new Date(t.transaction_date + "T00:00:00").toLocaleDateString("pt-BR")}
-              </span>
-              <div className="min-w-0">
-                <p className="font-medium truncate" title={personName}>
-                  {personName}
-                </p>
-                {subText && (
-                  <p className="text-xs text-muted-foreground truncate" title={subText}>
-                    {subText}
-                  </p>
+              <span>Data</span>
+              <ArrowUpDown className={cn("h-3 w-3", sortField === "date" && "text-primary")} />
+            </button>
+            <Popover>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  className={cn(
+                    "p-1 rounded hover:bg-muted transition-colors",
+                    dateFilter && "text-primary bg-primary/10"
+                  )}
+                  title="Filtrar por data"
+                >
+                  <Filter className="h-3 w-3" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent className="w-48 p-2.5 text-xs space-y-2" align="start">
+                <p className="font-semibold text-foreground">Filtrar por Data</p>
+                <Input
+                  placeholder="Ex: 11/08 ou 2026-08"
+                  value={dateFilter}
+                  onChange={(e) => setDateFilter(e.target.value)}
+                  className="h-7 text-xs"
+                />
+                {dateFilter && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 w-full text-[11px]"
+                    onClick={() => setDateFilter("")}
+                  >
+                    Limpar filtro
+                  </Button>
                 )}
-              </div>
-              <span
-                className={`text-right font-semibold ${t.type === "INCOME" ? "text-success" : "text-destructive"}`}
-              >
-                {t.type === "INCOME" ? "+" : "−"} {formatBRL(Number(t.amount))}
-              </span>
+              </PopoverContent>
+            </Popover>
+          </div>
+
+          {/* Cabeçalho 2: Cliente / Fornecedor */}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => toggleSort("person")}
+              className="flex items-center gap-1 hover:text-foreground transition-colors focus:outline-none truncate"
+              title="Ordenar por Cliente / Fornecedor"
+            >
+              <span>Cliente / Fornecedor</span>
+              <ArrowUpDown className={cn("h-3 w-3 shrink-0", sortField === "person" && "text-primary")} />
+            </button>
+            <Popover>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  className={cn(
+                    "p-1 rounded hover:bg-muted transition-colors shrink-0",
+                    personFilter && "text-primary bg-primary/10"
+                  )}
+                  title="Filtrar por Cliente ou Fornecedor"
+                >
+                  <Filter className="h-3 w-3" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent className="w-56 p-2.5 text-xs space-y-2" align="start">
+                <p className="font-semibold text-foreground">Filtrar Cliente / Fornecedor</p>
+                <Input
+                  placeholder="Buscar por nome..."
+                  value={personFilter}
+                  onChange={(e) => setPersonFilter(e.target.value)}
+                  className="h-7 text-xs"
+                />
+                {personFilter && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 w-full text-[11px]"
+                    onClick={() => setPersonFilter("")}
+                  >
+                    Limpar filtro
+                  </Button>
+                )}
+              </PopoverContent>
+            </Popover>
+          </div>
+
+          {/* Cabeçalho 3: Valor */}
+          <div className="flex items-center justify-end gap-1.5">
+            <Popover>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  className={cn(
+                    "p-1 rounded hover:bg-muted transition-colors",
+                    (minAmount !== undefined || maxAmount !== undefined) && "text-primary bg-primary/10"
+                  )}
+                  title="Filtrar por valor"
+                >
+                  <Filter className="h-3 w-3" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent className="w-52 p-2.5 text-xs space-y-2" align="end">
+                <p className="font-semibold text-foreground">Filtrar por Valor (R$)</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <span className="text-[10px] text-muted-foreground">Mínimo</span>
+                    <Input
+                      type="number"
+                      placeholder="0"
+                      value={minAmount ?? ""}
+                      onChange={(e) => setMinAmount(e.target.value ? Number(e.target.value) : undefined)}
+                      className="h-7 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-muted-foreground">Máximo</span>
+                    <Input
+                      type="number"
+                      placeholder="9999"
+                      value={maxAmount ?? ""}
+                      onChange={(e) => setMaxAmount(e.target.value ? Number(e.target.value) : undefined)}
+                      className="h-7 text-xs"
+                    />
+                  </div>
+                </div>
+                {(minAmount !== undefined || maxAmount !== undefined) && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 w-full text-[11px]"
+                    onClick={() => {
+                      setMinAmount(undefined);
+                      setMaxAmount(undefined);
+                    }}
+                  >
+                    Limpar filtro
+                  </Button>
+                )}
+              </PopoverContent>
+            </Popover>
+            <button
+              type="button"
+              onClick={() => toggleSort("amount")}
+              className="flex items-center gap-1 hover:text-foreground transition-colors focus:outline-none"
+              title="Ordenar por valor"
+            >
+              <span>Valor</span>
+              <ArrowUpDown className={cn("h-3 w-3", sortField === "amount" && "text-primary")} />
+            </button>
+          </div>
+        </div>
+
+        {/* Lista de Registros */}
+        <ul className="divide-y px-3">
+          {finalRows.length === 0 ? (
+            <li className="py-6 text-center text-xs text-muted-foreground">
+              {hasActiveFilters ? "Nenhum lançamento encontrado para os filtros aplicados." : "Sem registros."}
             </li>
-          );
-        })}
-      </ul>
-      <div className="flex justify-end pt-2 border-t text-sm">
-        <span className="text-muted-foreground mr-2">Total:</span>
-        <span className={`font-semibold ${kind === "INCOME" ? "text-success" : "text-destructive"}`}>
-          {formatBRL(total)}
-        </span>
+          ) : (
+            finalRows.map((t: any) => (
+              <li
+                key={t.id}
+                className="py-3 grid grid-cols-[100px_1fr_120px] items-center gap-3 text-sm"
+              >
+                <span className="text-muted-foreground text-xs">{t.dateStr}</span>
+                <div className="min-w-0">
+                  <p className="font-medium truncate" title={t.personName}>
+                    {t.personName}
+                  </p>
+                  {t.subText && (
+                    <p className="text-xs text-muted-foreground truncate" title={t.subText}>
+                      {t.subText}
+                    </p>
+                  )}
+                </div>
+                <span
+                  className={`text-right font-semibold ${t.type === "INCOME" ? "text-success" : "text-destructive"}`}
+                >
+                  {t.type === "INCOME" ? "+" : "−"} {formatBRL(t.numAmount)}
+                </span>
+              </li>
+            ))
+          )}
+        </ul>
       </div>
-    </>
+
+      <div className="flex justify-between items-center pt-2 border-t text-sm px-1">
+        {hasActiveFilters ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 text-xs text-muted-foreground hover:text-foreground px-2"
+            onClick={() => {
+              setDateFilter("");
+              setPersonFilter("");
+              setMinAmount(undefined);
+              setMaxAmount(undefined);
+              setSortField(null);
+            }}
+          >
+            Limpar todos os filtros ({finalRows.length} de {rows.length})
+          </Button>
+        ) : (
+          <span className="text-xs text-muted-foreground">{rows.length} lançamentos</span>
+        )}
+        <div className="flex items-center">
+          <span className="text-muted-foreground mr-2">Total:</span>
+          <span className={`font-semibold ${kind === "INCOME" ? "text-success" : "text-destructive"}`}>
+            {formatBRL(total)}
+          </span>
+        </div>
+      </div>
+    </div>
   );
 }
 
