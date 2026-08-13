@@ -343,6 +343,10 @@ function AgendaPage() {
         .from("financial_transactions")
         .select(`
           *,
+          clients (
+            id,
+            name
+          ),
           appointments (
             id,
             clients (
@@ -375,6 +379,10 @@ function AgendaPage() {
         .from("financial_transactions")
         .select(`
           *,
+          clients (
+            id,
+            name
+          ),
           appointments (
             id,
             clients (
@@ -1099,10 +1107,13 @@ function TransactionList({
       const client = apptObj?.clients;
       const clientObj = Array.isArray(client) ? client[0] : client;
 
+      const directClient = t.clients;
+      const directClientObj = Array.isArray(directClient) ? directClient[0] : directClient;
+
       const rawClientName =
-        clientObj?.name ||
         t.client_name ||
-        t.clients?.name ||
+        clientObj?.name ||
+        directClientObj?.name ||
         (t.client_id && clientsMap?.get(t.client_id));
 
       const prov = t.providers;
