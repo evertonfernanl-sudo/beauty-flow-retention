@@ -523,6 +523,20 @@ function ImportV3Page() {
     }
   });
 
+  const providersQ = useQuery({
+    enabled: !!companyId,
+    queryKey: ["v3-providers", companyId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("providers")
+        .select("id, name")
+        .eq("company_id", companyId!)
+        .order("name", { ascending: true });
+      if (error) throw error;
+      return data ?? [];
+    }
+  });
+
   const auditQ = useQuery({
     enabled: !!auditRowId,
     queryKey: ["v3-audit", auditRowId],
@@ -1109,6 +1123,7 @@ function ImportV3Page() {
                               const sugg = r.suggestions ?? {};
                               const isSkipped = r.status === "skipped";
                               const isApplied = r.status === "applied";
+                              const isExpenseRow = sugg.type?.startsWith("EXPENSE");
                               
                               return (
                                 <tr key={r.id} className={`border-t transition-colors ${isSkipped ? "opacity-50 line-through text-muted-foreground bg-muted/20" : ""} ${isApplied ? "bg-muted/5 text-muted-foreground" : ""}`}>
@@ -1129,10 +1144,10 @@ function ImportV3Page() {
                                   </td>
                                   <td className="p-2">{r.row_index}</td>
                                   
-                                  {/* Cliente */}
+                                  {/* Cliente / Fornecedor */}
                                   <td className="p-2">
                                     {isApplied ? (
-                                      <span>{sugg.client?.name ?? c.client_name ?? "—"}</span>
+                                      <span>{sugg.client?.name ?? sugg.provider?.name ?? c.client_name ?? "—"}</span>
                                     ) : (
                                       <div className="flex flex-col gap-1">
                                         {/* Nome do cliente importado/extraído sempre visível */}
@@ -1145,26 +1160,27 @@ function ImportV3Page() {
                                           disabled={updateRowMut.isPending}
                                           onChange={(e) => {
                                             const val = e.target.value || null;
-                                            const clientName = clientsQ.data?.find(cl => cl.id === val)?.name ?? null;
+                                            const listData = isExpenseRow ? providersQ.data : clientsQ.data;
+                                            const entityName = listData?.find(item => item.id === val)?.name ?? null;
                                             updateRowMut.mutate({
                                               rowId: r.id,
                                               updates: { 
                                                 resolved_client_id: val,
                                                 suggestions: {
                                                   ...sugg,
-                                                  client: val ? { id: val, name: clientName } : null
+                                                  [isExpenseRow ? "provider" : "client"]: val ? { id: val, name: entityName } : null
                                                 }
                                               },
                                               oldValue: r.resolved_client_id,
                                               newValue: val,
-                                              auditEvent: "MANUAL_CLIENT_CHANGE",
-                                              auditReason: `Alterado cliente para ${clientName ?? "Nenhum"}`
+                                              auditEvent: isExpenseRow ? "MANUAL_PROVIDER_CHANGE" : "MANUAL_CLIENT_CHANGE",
+                                              auditReason: `Alterado ${isExpenseRow ? "fornecedor" : "cliente"} para ${entityName ?? "Nenhum"}`
                                             });
                                           }}
                                         >
-                                          <option value="">(Associar da base...)</option>
-                                          {(clientsQ.data ?? []).map(cl => (
-                                            <option key={cl.id} value={cl.id}>{cl.name}</option>
+                                          <option value="">(Associar {isExpenseRow ? "fornecedor" : "cliente"}...)</option>
+                                          {(isExpenseRow ? (providersQ.data ?? []) : (clientsQ.data ?? [])).map(item => (
+                                            <option key={item.id} value={item.id}>{item.name}</option>
                                           ))}
                                         </select>
                                       </div>

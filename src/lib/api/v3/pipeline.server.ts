@@ -2389,36 +2389,69 @@ export async function applyRow(sb: SB, args: { rowId: string }): Promise<{ ok: b
   const subtype = sugg.subtype ?? (type === "INCOME" ? "RECEITA" : "DESPESA_EMPRESA");
   const isPersonal = subtype === "DESPESA_PESSOAL";
 
-  // --- RECONCILIAÇÃO E CADASTRO DE CLIENTE (Item de Lançamento) ---
-  let clientId = row.resolved_client_id;
-  if (!clientId && canonical.client_name) {
-    const cleanName = canonical.client_name.trim();
-    // 1. Buscar na base de clientes cadastrados por nome
-    const { data: existingClient } = await sb
-      .from("clients")
-      .select("id")
-      .eq("company_id", row.company_id)
-      .ilike("name", cleanName)
-      .limit(1)
-      .maybeSingle();
+  // --- RECONCILIAÇÃO E CADASTRO DE CLIENTE / FORNECEDOR ---
+  let clientId: string | null = null;
+  let providerId: string | null = null;
 
-    if (existingClient) {
-      clientId = existingClient.id;
-    } else {
-      // 2. Não localizou na base -> criar cadastro do cliente
-      const { data: newClient, error: createClientErr } = await sb
+  if (type === "INCOME") {
+    clientId = row.resolved_client_id ?? null;
+    if (!clientId && canonical.client_name) {
+      const cleanName = canonical.client_name.trim();
+      const { data: existingClient } = await sb
         .from("clients")
-        .insert({
-          company_id: row.company_id,
-          name: cleanName,
-        })
         .select("id")
-        .single();
-      
-      if (createClientErr || !newClient) {
-        throw new Error(`Falha ao cadastrar cliente: ${createClientErr?.message}`);
+        .eq("company_id", row.company_id)
+        .ilike("name", cleanName)
+        .limit(1)
+        .maybeSingle();
+
+      if (existingClient) {
+        clientId = existingClient.id;
+      } else {
+        const { data: newClient, error: createClientErr } = await sb
+          .from("clients")
+          .insert({
+            company_id: row.company_id,
+            name: cleanName,
+          })
+          .select("id")
+          .single();
+        
+        if (createClientErr || !newClient) {
+          throw new Error(`Falha ao cadastrar cliente: ${createClientErr?.message}`);
+        }
+        clientId = newClient.id;
       }
-      clientId = newClient.id;
+    }
+  } else {
+    // EXPENSE -> Encaminhar para Fornecedores (providers)
+    if (canonical.client_name) {
+      const cleanName = canonical.client_name.trim();
+      const { data: existingProvider } = await sb
+        .from("providers")
+        .select("id")
+        .eq("company_id", row.company_id)
+        .ilike("name", cleanName)
+        .limit(1)
+        .maybeSingle();
+
+      if (existingProvider) {
+        providerId = existingProvider.id;
+      } else {
+        const { data: newProvider, error: createProvErr } = await sb
+          .from("providers")
+          .insert({
+            company_id: row.company_id,
+            name: cleanName,
+          })
+          .select("id")
+          .single();
+
+        if (createProvErr || !newProvider) {
+          throw new Error(`Falha ao cadastrar fornecedor: ${createProvErr?.message}`);
+        }
+        providerId = newProvider.id;
+      }
     }
   }
 
@@ -2435,14 +2468,14 @@ export async function applyRow(sb: SB, args: { rowId: string }): Promise<{ ok: b
     service_id: row.resolved_service_id,
     is_personal: isPersonal,
     revenue_type: subtype === "APORTE" ? "APORTE" : null,
-    notes: JSON.stringify({ canonical, suggestions: sugg }),
+    notes: JSON.stringify({ canonical, suggestions: sugg, provider_id: providerId }),
     engine: "v3",
   } as any).select("id").single();
   if (txErr) throw new Error(txErr.message);
 
   await sb.from("v3_import_rows").update({
     status: "applied",
-    applied_result: { transaction_id: tx.id, applied_at: new Date().toISOString() },
+    applied_result: { transaction_id: tx.id, provider_id: providerId, applied_at: new Date().toISOString() },
     resolved_client_id: clientId,
   } as any).eq("id", row.id);
 

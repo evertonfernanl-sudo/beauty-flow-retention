@@ -47,6 +47,7 @@ import {
   Heart,
   RefreshCw,
   Check,
+  Truck,
 } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { useForm } from "react-hook-form";
@@ -70,7 +71,7 @@ import {
 } from "lucide-react";
 
 const clientsSearchSchema = z.object({
-  tab: z.enum(["cadastro", "retorno", "comunicacao", "mensageria"]).optional(),
+  tab: z.enum(["cadastro", "retorno", "comunicacao", "mensageria", "fornecedores"]).optional(),
   filter: z.string().optional(),
   new: z.boolean().optional(),
 });
@@ -119,11 +120,115 @@ function ClientsPage() {
   const searchParams = Route.useSearch();
   
   const [search, setSearch] = useState("");
-  const [mainTab, setMainTab] = useState<"oportunidades" | "comunicacao" | "mensageria">(() => {
+  const [mainTab, setMainTab] = useState<"oportunidades" | "fornecedores" | "comunicacao" | "mensageria">(() => {
     if (searchParams.tab === "comunicacao") return "comunicacao";
     if (searchParams.tab === "mensageria") return "mensageria";
+    if (searchParams.tab === "fornecedores") return "fornecedores";
     return "oportunidades";
   });
+
+  // Estado e consultas para Fornecedores
+  const [providerSearch, setProviderSearch] = useState("");
+  const [providerOpen, setProviderOpen] = useState(false);
+  const [editingProvider, setEditingProvider] = useState<any | null>(null);
+  const [deletingProvider, setDeletingProvider] = useState<any | null>(null);
+
+  const providerSchema = z.object({
+    name: z.string().trim().min(2, "Nome muito curto").max(120),
+    phone: z.string().trim().max(40).optional().or(z.literal("")),
+    document: z.string().trim().max(40).optional().or(z.literal("")),
+    address: z.string().trim().max(255).optional().or(z.literal("")),
+  });
+
+  const providerForm = useForm<z.infer<typeof providerSchema>>({
+    resolver: zodResolver(providerSchema),
+    defaultValues: { name: "", phone: "", document: "", address: "" },
+  });
+
+  const editProviderForm = useForm<z.infer<typeof providerSchema>>({
+    resolver: zodResolver(providerSchema),
+  });
+
+  const providersQ = useQuery({
+    enabled: !!companyId,
+    queryKey: ["providers-list-page", companyId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("providers")
+        .select("*")
+        .eq("company_id", companyId!)
+        .order("name", { ascending: true });
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
+  const filteredProviders = useMemo(() => {
+    if (!providersQ.data) return [];
+    const term = providerSearch.trim().toLowerCase();
+    if (!term) return providersQ.data;
+    return providersQ.data.filter(
+      (p: any) =>
+        (p.name ?? "").toLowerCase().includes(term) ||
+        (p.phone ?? "").toLowerCase().includes(term) ||
+        (p.document ?? "").toLowerCase().includes(term) ||
+        (p.address ?? "").toLowerCase().includes(term)
+    );
+  }, [providersQ.data, providerSearch]);
+
+  async function onCreateProvider(v: z.infer<typeof providerSchema>) {
+    if (!companyId) return;
+    const { error } = await supabase.from("providers").insert({
+      company_id: companyId,
+      name: v.name,
+      phone: v.phone || null,
+      document: v.document || null,
+      address: v.address || null,
+    });
+    if (error) {
+      toast.error("Erro ao cadastrar fornecedor: " + error.message);
+      return;
+    }
+    toast.success("Fornecedor cadastrado!");
+    providerForm.reset({ name: "", phone: "", document: "", address: "" });
+    setProviderOpen(false);
+    queryClient.invalidateQueries({ queryKey: ["providers-list-page", companyId] });
+    queryClient.invalidateQueries({ queryKey: ["v3-providers", companyId] });
+  }
+
+  async function onUpdateProvider(v: z.infer<typeof providerSchema>) {
+    if (!editingProvider) return;
+    const { error } = await supabase
+      .from("providers")
+      .update({
+        name: v.name,
+        phone: v.phone || null,
+        document: v.document || null,
+        address: v.address || null,
+      })
+      .eq("id", editingProvider.id);
+    if (error) {
+      toast.error("Erro ao atualizar fornecedor: " + error.message);
+      return;
+    }
+    toast.success("Fornecedor atualizado!");
+    setEditingProvider(null);
+    queryClient.invalidateQueries({ queryKey: ["providers-list-page", companyId] });
+    queryClient.invalidateQueries({ queryKey: ["v3-providers", companyId] });
+  }
+
+  async function onDeleteProvider() {
+    if (!deletingProvider) return;
+    const { error } = await supabase.from("providers").delete().eq("id", deletingProvider.id);
+    if (error) {
+      toast.error("Erro ao excluir fornecedor: " + error.message);
+      return;
+    }
+    toast.success("Fornecedor excluído!");
+    setDeletingProvider(null);
+    queryClient.invalidateQueries({ queryKey: ["providers-list-page", companyId] });
+    queryClient.invalidateQueries({ queryKey: ["v3-providers", companyId] });
+  }
 
   const [activeTab, setActiveTab] = useState(searchParams.tab || "cadastro");
   const [filter, setFilter] = useState<Filter>((searchParams.filter as Filter) || "ALL");
@@ -154,6 +259,7 @@ function ClientsPage() {
       setActiveTab(searchParams.tab);
       if (searchParams.tab === "comunicacao") setMainTab("comunicacao");
       else if (searchParams.tab === "mensageria") setMainTab("mensageria");
+      else if (searchParams.tab === "fornecedores") setMainTab("fornecedores");
       else setMainTab("oportunidades");
     }
   }, [searchParams.tab]);
@@ -515,6 +621,24 @@ function ClientsPage() {
             className={`h-4 w-4 shrink-0 ${mainTab === "oportunidades" ? "text-primary" : ""}`}
           />
           <span>Ações de hoje</span>
+        </Button>
+
+        <Button
+          variant={mainTab === "fornecedores" ? "secondary" : "ghost"}
+          className={`justify-start gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-colors w-auto lg:w-full shrink-0 ${
+            mainTab === "fornecedores"
+              ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold"
+              : "text-muted-foreground hover:bg-muted/50"
+          }`}
+          onClick={() => {
+            setMainTab("fornecedores");
+            navigate({ search: { tab: "fornecedores" } as any });
+          }}
+        >
+          <Truck
+            className={`h-4 w-4 shrink-0 ${mainTab === "fornecedores" ? "text-primary" : ""}`}
+          />
+          <span>Fornecedores</span>
         </Button>
 
         <Button
@@ -910,9 +1034,195 @@ function ClientsPage() {
           </div>
         )}
 
+        {mainTab === "fornecedores" && (
+          <div className="space-y-6">
+            <header className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <h1 className="text-2xl font-semibold tracking-tight">Fornecedores</h1>
+                <p className="text-sm text-muted-foreground">
+                  {providersQ.data?.length ?? 0} fornecedor(es) cadastrado(s) — prestadores e parceiros do seu negócio.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Dialog open={providerOpen} onOpenChange={setProviderOpen}>
+                  <DialogTrigger asChild>
+                    <Button>
+                      <Plus className="h-4 w-4 mr-1" /> Novo fornecedor
+                    </Button>
+                  </DialogTrigger>
+                  <DialogContent>
+                    <DialogHeader>
+                      <DialogTitle>Novo fornecedor</DialogTitle>
+                    </DialogHeader>
+                    <form onSubmit={providerForm.handleSubmit(onCreateProvider)} className="space-y-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="prov-name">Nome / Razão Social *</Label>
+                        <Input id="prov-name" {...providerForm.register("name")} autoFocus />
+                        {providerForm.formState.errors.name && (
+                          <p className="text-xs text-destructive">{providerForm.formState.errors.name.message}</p>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-2">
+                          <Label htmlFor="prov-phone">Telefone / WhatsApp</Label>
+                          <Input id="prov-phone" placeholder="(11) 99999-9999" {...providerForm.register("phone")} />
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="prov-doc">CPF / CNPJ</Label>
+                          <Input id="prov-doc" placeholder="00.000.000/0000-00" {...providerForm.register("document")} />
+                        </div>
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="prov-address">Endereço</Label>
+                        <Input id="prov-address" placeholder="Rua, número, cidade..." {...providerForm.register("address")} />
+                      </div>
+                      <DialogFooter>
+                        <Button type="submit" disabled={providerForm.formState.isSubmitting}>
+                          Salvar
+                        </Button>
+                      </DialogFooter>
+                    </form>
+                  </DialogContent>
+                </Dialog>
+              </div>
+            </header>
+
+            <Card className="p-4 space-y-4 shadow-soft">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder="Buscar fornecedor por nome, telefone ou documento..."
+                  value={providerSearch}
+                  onChange={(e) => setProviderSearch(e.target.value)}
+                  className="pl-9"
+                />
+              </div>
+
+              {providersQ.isLoading ? (
+                <p className="text-sm text-muted-foreground py-12 text-center">Carregando…</p>
+              ) : filteredProviders.length === 0 ? (
+                <div className="py-16 text-center">
+                  <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-secondary text-primary">
+                    <Truck className="h-5 w-5" />
+                  </div>
+                  <p className="mt-3 font-medium">Nenhum fornecedor encontrado.</p>
+                  <p className="text-sm text-muted-foreground">Cadastre novos fornecedores ou ajuste a busca.</p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto border rounded-lg">
+                  <table className="w-full text-sm text-left">
+                    <thead className="bg-muted/40 text-xs font-semibold text-muted-foreground uppercase tracking-wider border-b">
+                      <tr>
+                        <th className="p-3">Nome</th>
+                        <th className="p-3">Telefone</th>
+                        <th className="p-3">Documento</th>
+                        <th className="p-3">Endereço</th>
+                        <th className="p-3 text-right">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {filteredProviders.map((p: any) => (
+                        <tr key={p.id} className="hover:bg-muted/20 transition-colors">
+                          <td className="p-3 font-medium text-foreground">{p.name}</td>
+                          <td className="p-3 text-muted-foreground">{p.phone || "—"}</td>
+                          <td className="p-3 text-muted-foreground">{p.document || "—"}</td>
+                          <td className="p-3 text-muted-foreground">{p.address || "—"}</td>
+                          <td className="p-3 text-right">
+                            <div className="flex items-center justify-end gap-1">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 w-8 p-0"
+                                onClick={() => {
+                                  setEditingProvider(p);
+                                  editProviderForm.reset({
+                                    name: p.name ?? "",
+                                    phone: p.phone ?? "",
+                                    document: p.document ?? "",
+                                    address: p.address ?? "",
+                                  });
+                                }}
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 w-8 p-0 text-destructive"
+                                onClick={() => setDeletingProvider(p)}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+          </div>
+        )}
+
         {mainTab === "comunicacao" && <ComunicacaoPage />}
         {mainTab === "mensageria" && <MensageriaPage />}
       </div>
+
+      {/* Dialog Editar Fornecedor */}
+      <Dialog open={!!editingProvider} onOpenChange={(o) => !o && setEditingProvider(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Editar fornecedor</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={editProviderForm.handleSubmit(onUpdateProvider)} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="edit-prov-name">Nome / Razão Social *</Label>
+              <Input id="edit-prov-name" {...editProviderForm.register("name")} autoFocus />
+              {editProviderForm.formState.errors.name && (
+                <p className="text-xs text-destructive">{editProviderForm.formState.errors.name.message}</p>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label htmlFor="edit-prov-phone">Telefone / WhatsApp</Label>
+                <Input id="edit-prov-phone" {...editProviderForm.register("phone")} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="edit-prov-doc">CPF / CNPJ</Label>
+                <Input id="edit-prov-doc" {...editProviderForm.register("document")} />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-prov-address">Endereço</Label>
+              <Input id="edit-prov-address" {...editProviderForm.register("address")} />
+            </div>
+            <DialogFooter>
+              <Button type="submit" disabled={editProviderForm.formState.isSubmitting}>
+                Salvar alterações
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* AlertDialog Excluir Fornecedor */}
+      <AlertDialog open={!!deletingProvider} onOpenChange={(o) => !o && setDeletingProvider(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir fornecedor?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Tem certeza que deseja excluir o cadastro de <strong>{deletingProvider?.name}</strong>? Esta ação não pode ser desfeita.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={onDeleteProvider} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+              Excluir
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog
         open={!!duplicate}
