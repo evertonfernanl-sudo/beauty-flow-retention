@@ -1,3 +1,4 @@
+import { NewClientDialog } from "@/components/new-client-dialog";
 import { collectPages } from "@/lib/paginate";
 import { findAvailableAppointmentStart } from "@/lib/appointment-availability";
 import { addDays, addMonths, format, parseISO, startOfWeek } from "date-fns";
@@ -188,6 +189,7 @@ function AgendaPage() {
     }
   }, [searchParams.newAppt, navigate]);
 
+  const [newClientOpen, setNewClientOpen] = useState(false);
   const isEmployee = profile?.role === "employee";
   const isAdm = profile?.role === "owner" || profile?.role === "admin";
   const shouldRestrictAgenda = isEmployee && !profile?.permissions?.view_other_professionals_agenda;
@@ -232,7 +234,7 @@ function AgendaPage() {
 
   // Available months/years for financial transactions
   const txHistory = useQuery({
-    enabled: !!companyId,
+    enabled: !!companyId && isAdm,
     queryKey: ["tx-history-buckets", companyId],
     queryFn: async () => {
       const { data, error } = await supabase.rpc("company_history_months", { p_company: companyId! });
@@ -276,7 +278,7 @@ function AgendaPage() {
 
   // Current month income + scheduled value (estimativa)
   const estimativa = useQuery({
-    enabled: !!companyId,
+    enabled: !!companyId && isAdm,
     queryKey: ["estimativa-faturamento", companyId],
     queryFn: async () => {
       const now = new Date();
@@ -304,7 +306,7 @@ function AgendaPage() {
 
   // Cash flow chart data (current month, daily)
   const cashflowMonth = useQuery({
-    enabled: !!companyId,
+    enabled: !!companyId && isAdm,
     queryKey: ["cashflow-month", companyId],
     queryFn: async () => {
       const now = new Date();
@@ -336,7 +338,7 @@ function AgendaPage() {
   });
 
   const expensesList = useQuery({
-    enabled: !!companyId,
+    enabled: !!companyId && isAdm,
     queryKey: ["expenses", companyId, expensesRange.from.toISOString(), expensesRange.to.toISOString()],
     queryFn: async () => {
       return collectPages((from, to) => supabase
@@ -370,7 +372,7 @@ function AgendaPage() {
   });
 
   const incomeList = useQuery({
-    enabled: !!companyId,
+    enabled: !!companyId && isAdm,
     queryKey: ["incomes", companyId, incomeRange.from.toISOString(), incomeRange.to.toISOString()],
     queryFn: async () => {
       return collectPages((from, to) => supabase
@@ -640,6 +642,11 @@ function AgendaPage() {
             <p className="text-sm text-muted-foreground">{agendaRange.label}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {isEmployee && (
+              <NewClientDialog companyId={companyId} open={newClientOpen} onOpenChange={setNewClientOpen}>
+                <Button variant="outline"><Plus className="h-4 w-4 mr-1" /> Cliente</Button>
+              </NewClientDialog>
+            )}
             <Button onClick={() => setNewApptOpen(true)} className="hidden md:flex">
               <Plus className="h-4 w-4 mr-1" /> Agendar
             </Button>
@@ -838,184 +845,188 @@ function AgendaPage() {
         </DialogContent>
       </Dialog>
 
-      <BlockSlotDialog
-        open={blockDialogOpen}
-        onOpenChange={setBlockDialogOpen}
-        companyId={companyId || null}
-        onChanged={() => {
-          queryClient.invalidateQueries({ queryKey: ["appointments", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
-        }}
-      />
+      {isAdm && (
+        <>
+          <BlockSlotDialog
+            open={blockDialogOpen}
+            onOpenChange={setBlockDialogOpen}
+            companyId={companyId || null}
+            onChanged={() => {
+              queryClient.invalidateQueries({ queryKey: ["appointments", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
+            }}
+          />
 
-      {/* === SECTION 1: ESTIMATIVA + CASH FLOW === */}
-      <Card className="p-5 shadow-soft">
-        <div className="app-section-header bg-card -mt-5 pt-5 pb-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="h-4 w-4 text-primary" />
-            <h2 className="font-semibold text-[15px]">Estimativa de faturamento do mês</h2>
-          </div>
-        </div>
-        <div className="grid sm:grid-cols-3 gap-3 mb-5">
-          <div className="rounded-lg border p-3">
-            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Recebido</p>
-            <p className="text-lg font-semibold text-success tabular-nums">
-              {formatBRL(estimativa.data?.received ?? 0)}
-            </p>
-          </div>
-          <div className="rounded-lg border p-3">
-            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Agendado</p>
-            <p className="text-lg font-semibold text-primary tabular-nums">
-              {formatBRL(estimativa.data?.scheduled ?? 0)}
-            </p>
-          </div>
-          <div className="rounded-lg border p-3 bg-primary/5 border-primary/30">
-            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Estimativa total</p>
-            <p className="text-lg font-semibold tabular-nums">
-              {formatBRL(estimativa.data?.total ?? 0)}
-            </p>
-          </div>
-        </div>
-
-        <h3 className="font-medium text-sm mb-3 text-muted-foreground">Fluxo de caixa do mês</h3>
-        <div className="h-56">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={cashflowMonth.data ?? []}>
-              <defs>
-                <linearGradient id="agenda-g-in" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="hsl(var(--success))" stopOpacity={0.4} />
-                  <stop offset="100%" stopColor="hsl(var(--success))" stopOpacity={0} />
-                </linearGradient>
-                <linearGradient id="agenda-g-out" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="hsl(var(--destructive))" stopOpacity={0.4} />
-                  <stop offset="100%" stopColor="hsl(var(--destructive))" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-              <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-              <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `R$${v}`} width={50} />
-              <Tooltip formatter={(v: any) => formatBRL(Number(v))} />
-              <Area type="monotone" dataKey="Entradas" stroke="hsl(var(--success))" fill="url(#agenda-g-in)" />
-              <Area type="monotone" dataKey="Saídas" stroke="hsl(var(--destructive))" fill="url(#agenda-g-out)" />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-      </Card>
-
-      {/* === SECTION 2: DESPESAS === */}
-      <Card className="p-5 shadow-soft space-y-4">
-        <div className="app-section-header bg-card -mt-5 pt-5 pb-2 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <ArrowDown className="h-4 w-4 text-destructive" />
-            <h2 className="font-semibold text-[15px]">Despesas · {expensesRange.label.toLowerCase()}</h2>
-          </div>
-          <div className="flex flex-col items-center gap-2 w-full md:w-auto">
-            <PeriodFilter
-              value={expensesPeriod}
-              onChange={setExpensesPeriod}
-              months={txHistory.data?.months ?? []}
-              years={txHistory.data?.years ?? []}
-              compact
-              className="w-full max-w-xs sm:max-w-sm justify-between md:w-auto md:max-w-none"
-            />
-            <div className="grid grid-cols-2 gap-2 w-full max-w-xs sm:max-w-sm md:flex md:w-auto">
-              <Button size="sm" onClick={() => setExpenseDialogOpen(true)} className="w-full">
-                <Plus className="h-4 w-4 mr-1" /> Lançamento
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => setProviderDialogOpen(true)} className="w-full">
-                <Plus className="h-4 w-4 mr-1" /> Fornecedor
-              </Button>
+          {/* === SECTION 1: ESTIMATIVA + CASH FLOW === */}
+          <Card className="p-5 shadow-soft">
+            <div className="app-section-header bg-card -mt-5 pt-5 pb-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="h-4 w-4 text-primary" />
+                <h2 className="font-semibold text-[15px]">Estimativa de faturamento do mês</h2>
+              </div>
             </div>
-          </div>
-        </div>
-        <TransactionList rows={expensesList.data ?? []} loading={expensesList.isLoading} kind="EXPENSE" clientsMap={clientsMap} />
-      </Card>
+            <div className="grid sm:grid-cols-3 gap-3 mb-5">
+              <div className="rounded-lg border p-3">
+                <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Recebido</p>
+                <p className="text-lg font-semibold text-success tabular-nums">
+                  {formatBRL(estimativa.data?.received ?? 0)}
+                </p>
+              </div>
+              <div className="rounded-lg border p-3">
+                <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Agendado</p>
+                <p className="text-lg font-semibold text-primary tabular-nums">
+                  {formatBRL(estimativa.data?.scheduled ?? 0)}
+                </p>
+              </div>
+              <div className="rounded-lg border p-3 bg-primary/5 border-primary/30">
+                <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Estimativa total</p>
+                <p className="text-lg font-semibold tabular-nums">
+                  {formatBRL(estimativa.data?.total ?? 0)}
+                </p>
+              </div>
+            </div>
 
-      {/* === SECTION 3: RECEITAS === */}
-      <Card className="p-5 shadow-soft space-y-4">
-        <div className="app-section-header bg-card -mt-5 pt-5 pb-2 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <ArrowUp className="h-4 w-4 text-success" />
-            <h2 className="font-semibold text-[15px]">Receitas · {incomeRange.label.toLowerCase()}</h2>
-          </div>
-          <div className="flex flex-col items-center gap-2 w-full md:w-auto">
-            <PeriodFilter
-              value={incomePeriod}
-              onChange={setIncomePeriod}
-              months={txHistory.data?.months ?? []}
-              years={txHistory.data?.years ?? []}
-              compact
-              className="w-full max-w-xs sm:max-w-sm justify-between md:w-auto md:max-w-none"
-            />
-            <Button size="sm" onClick={() => setIncomeDialogOpen(true)} className="w-full max-w-xs sm:max-w-sm md:w-auto">
-              <Plus className="h-4 w-4 mr-1" /> Lançamento
+            <h3 className="font-medium text-sm mb-3 text-muted-foreground">Fluxo de caixa do mês</h3>
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={cashflowMonth.data ?? []}>
+                  <defs>
+                    <linearGradient id="agenda-g-in" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="hsl(var(--success))" stopOpacity={0.4} />
+                      <stop offset="100%" stopColor="hsl(var(--success))" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="agenda-g-out" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="hsl(var(--destructive))" stopOpacity={0.4} />
+                      <stop offset="100%" stopColor="hsl(var(--destructive))" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+                  <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                  <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `R$${v}`} width={50} />
+                  <Tooltip formatter={(v: any) => formatBRL(Number(v))} />
+                  <Area type="monotone" dataKey="Entradas" stroke="hsl(var(--success))" fill="url(#agenda-g-in)" />
+                  <Area type="monotone" dataKey="Saídas" stroke="hsl(var(--destructive))" fill="url(#agenda-g-out)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </Card>
+
+          {/* === SECTION 2: DESPESAS === */}
+          <Card className="p-5 shadow-soft space-y-4">
+            <div className="app-section-header bg-card -mt-5 pt-5 pb-2 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <ArrowDown className="h-4 w-4 text-destructive" />
+                <h2 className="font-semibold text-[15px]">Despesas · {expensesRange.label.toLowerCase()}</h2>
+              </div>
+              <div className="flex flex-col items-center gap-2 w-full md:w-auto">
+                <PeriodFilter
+                  value={expensesPeriod}
+                  onChange={setExpensesPeriod}
+                  months={txHistory.data?.months ?? []}
+                  years={txHistory.data?.years ?? []}
+                  compact
+                  className="w-full max-w-xs sm:max-w-sm justify-between md:w-auto md:max-w-none"
+                />
+                <div className="grid grid-cols-2 gap-2 w-full max-w-xs sm:max-w-sm md:flex md:w-auto">
+                  <Button size="sm" onClick={() => setExpenseDialogOpen(true)} className="w-full">
+                    <Plus className="h-4 w-4 mr-1" /> Lançamento
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setProviderDialogOpen(true)} className="w-full">
+                    <Plus className="h-4 w-4 mr-1" /> Fornecedor
+                  </Button>
+                </div>
+              </div>
+            </div>
+            <TransactionList rows={expensesList.data ?? []} loading={expensesList.isLoading} kind="EXPENSE" clientsMap={clientsMap} />
+          </Card>
+
+          {/* === SECTION 3: RECEITAS === */}
+          <Card className="p-5 shadow-soft space-y-4">
+            <div className="app-section-header bg-card -mt-5 pt-5 pb-2 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <ArrowUp className="h-4 w-4 text-success" />
+                <h2 className="font-semibold text-[15px]">Receitas · {incomeRange.label.toLowerCase()}</h2>
+              </div>
+              <div className="flex flex-col items-center gap-2 w-full md:w-auto">
+                <PeriodFilter
+                  value={incomePeriod}
+                  onChange={setIncomePeriod}
+                  months={txHistory.data?.months ?? []}
+                  years={txHistory.data?.years ?? []}
+                  compact
+                  className="w-full max-w-xs sm:max-w-sm justify-between md:w-auto md:max-w-none"
+                />
+                <Button size="sm" onClick={() => setIncomeDialogOpen(true)} className="w-full max-w-xs sm:max-w-sm md:w-auto">
+                  <Plus className="h-4 w-4 mr-1" /> Lançamento
+                </Button>
+              </div>
+            </div>
+            <TransactionList rows={incomeList.data ?? []} loading={incomeList.isLoading} kind="INCOME" clientsMap={clientsMap} />
+          </Card>
+
+          <NewTransactionDialog
+            open={expenseDialogOpen}
+            onOpenChange={setExpenseDialogOpen}
+            companyId={companyId}
+            defaultType="EXPENSE"
+            onSaved={() => {
+              queryClient.invalidateQueries({ queryKey: ["expenses", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["incomes", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["cashflow-month", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["tx-history-buckets", companyId] });
+            }}
+          />
+          <NewTransactionDialog
+            open={incomeDialogOpen}
+            onOpenChange={setIncomeDialogOpen}
+            companyId={companyId}
+            defaultType="INCOME"
+            onSaved={() => {
+              queryClient.invalidateQueries({ queryKey: ["expenses", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["incomes", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["cashflow-month", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["tx-history-buckets", companyId] });
+            }}
+          />
+          <NewProviderDialog
+            open={providerDialogOpen}
+            onOpenChange={setProviderDialogOpen}
+            companyId={companyId ?? null}
+          />
+
+          <SendFeedbackDialog
+            appt={feedbackAppt}
+            open={!!feedbackAppt}
+            onOpenChange={(open) => !open && setFeedbackAppt(null)}
+          />
+
+          {/* Botão de Fechar o Mês no final da página */}
+          <div className="flex justify-center pt-4">
+            <Button
+              onClick={() => setCloseMonthOpen(true)}
+              className="w-full max-w-md py-6 text-base font-semibold shadow-soft"
+              variant="secondary"
+            >
+              Fechar o Mês
             </Button>
           </div>
-        </div>
-        <TransactionList rows={incomeList.data ?? []} loading={incomeList.isLoading} kind="INCOME" clientsMap={clientsMap} />
-      </Card>
 
-      <NewTransactionDialog
-        open={expenseDialogOpen}
-        onOpenChange={setExpenseDialogOpen}
-        companyId={companyId}
-        defaultType="EXPENSE"
-        onSaved={() => {
-          queryClient.invalidateQueries({ queryKey: ["expenses", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["incomes", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["cashflow-month", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["tx-history-buckets", companyId] });
-        }}
-      />
-      <NewTransactionDialog
-        open={incomeDialogOpen}
-        onOpenChange={setIncomeDialogOpen}
-        companyId={companyId}
-        defaultType="INCOME"
-        onSaved={() => {
-          queryClient.invalidateQueries({ queryKey: ["expenses", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["incomes", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["cashflow-month", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["tx-history-buckets", companyId] });
-        }}
-      />
-      <NewProviderDialog
-        open={providerDialogOpen}
-        onOpenChange={setProviderDialogOpen}
-        companyId={companyId ?? null}
-      />
-
-      <SendFeedbackDialog
-        appt={feedbackAppt}
-        open={!!feedbackAppt}
-        onOpenChange={(open) => !open && setFeedbackAppt(null)}
-      />
-
-      {/* Botão de Fechar o Mês no final da página */}
-      <div className="flex justify-center pt-4">
-        <Button
-          onClick={() => setCloseMonthOpen(true)}
-          className="w-full max-w-md py-6 text-base font-semibold shadow-soft"
-          variant="secondary"
-        >
-          Fechar o Mês
-        </Button>
-      </div>
-
-      <CloseMonthDialog
-        open={closeMonthOpen}
-        onOpenChange={setCloseMonthOpen}
-        companyId={companyId || null}
-        currentMonth={expensesPeriod.month ?? new Date().toISOString().slice(0, 7)}
-        onChanged={() => {
-          queryClient.invalidateQueries({ queryKey: ["expenses", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["incomes", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["cashflow-month", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
-        }}
-      />
+          <CloseMonthDialog
+            open={closeMonthOpen}
+            onOpenChange={setCloseMonthOpen}
+            companyId={companyId || null}
+            currentMonth={expensesPeriod.month ?? new Date().toISOString().slice(0, 7)}
+            onChanged={() => {
+              queryClient.invalidateQueries({ queryKey: ["expenses", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["incomes", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["cashflow-month", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
+            }}
+          />
+        </>
+      )}
     </div>
   );
 }
@@ -2295,7 +2306,7 @@ function AppointmentRow({
         <span className={`text-[11px] rounded-full px-2 py-0.5 ${statusStyle(a.status)}`}>
           {statusLabel(a.status)}
         </span>
-        {a.status === "COMPLETED" && (
+        {isAdm && a.status === "COMPLETED" && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon" className="h-8 w-8 hover:bg-muted" aria-label="Ações agendamento concluído">
@@ -2310,7 +2321,7 @@ function AppointmentRow({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        {a.status !== "COMPLETED" && a.status !== "CANCELLED" && (
+        {isAdm && a.status !== "COMPLETED" && a.status !== "CANCELLED" && (
           <div className="flex items-center gap-1.5">
             {a.status === "SCHEDULED" && (
               <Button size="sm" variant="ghost" onClick={() => onConfirm(a.id)} title="Confirmar">

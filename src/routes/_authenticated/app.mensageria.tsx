@@ -77,7 +77,8 @@ export function MensageriaPage() {
   const companyId = profile?.company?.id;
   const isAdmin = profile?.role === "owner" || profile?.role === "admin";
   const qc = useQueryClient();
-  const [tab, setTab] = useState<TabKey>("fila");
+  const [selectedTab, setTab] = useState<TabKey>("fila");
+  const tab = selectedTab === "dashboard" && !isAdmin ? "fila" : selectedTab;
 
   return (
     <div className="space-y-6">
@@ -136,15 +137,17 @@ export function MensageriaPage() {
           <TabsTrigger value="templates">
             <Edit3 className="h-3.5 w-3.5 mr-1.5" /> Templates
           </TabsTrigger>
-          <TabsTrigger value="dashboard">
-            <BarChart3 className="h-3.5 w-3.5 mr-1.5" /> Dashboard
-          </TabsTrigger>
+          {isAdmin && (
+            <TabsTrigger value="dashboard">
+              <BarChart3 className="h-3.5 w-3.5 mr-1.5" /> Dashboard
+            </TabsTrigger>
+          )}
         </TabsList>
       </Tabs>
 
       {tab === "fila" && companyId && <Fila companyId={companyId} />}
       {tab === "templates" && companyId && <Templates companyId={companyId} canEdit={isAdmin} />}
-      {tab === "dashboard" && companyId && (
+      {isAdmin && tab === "dashboard" && companyId && (
         <Dashboard companyId={companyId} plan={profile?.company?.plan ?? "starter"} />
       )}
     </div>
