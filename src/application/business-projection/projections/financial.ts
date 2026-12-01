@@ -15,20 +15,24 @@ export async function projectFinancial(
 
   const description = context.canonicalData.description || (type === "EXPENSE" ? "Despesa automática" : "Receita automática");
   
-  // 1. Verificar idempotência: evitar duplicados na tabela legada
-  const { data: existing } = await sb
-    .from("financial_transactions")
-    .select("id")
-    .eq("company_id", context.companyId)
-    .eq("type", type)
-    .eq("amount", amount)
-    .eq("transaction_date", dateStr)
-    .eq("description", description)
-    .limit(1);
+  if (!context.appliedResult.trackedOrigin) {
+    // Historical rows predate explicit origin tracking.
+    const { data: existing, error } = await sb
+      .from("financial_transactions")
+      .select("id")
+      .eq("company_id", context.companyId)
+      .eq("type", type)
+      .eq("amount", amount)
+      .eq("transaction_date", dateStr)
+      .eq("description", description)
+      .limit(1);
 
-  if (existing && existing.length > 0) {
-    // Transação idêntica já existe, confirma consistência e retorna
-    return;
+    if (error) throw new Error(error.message);
+    if (existing && existing.length > 0) {
+      // Transação idêntica já existe, confirma consistência e retorna
+      return;
+    }
+
   }
 
   let appointmentId: string | null = null;
@@ -97,7 +101,7 @@ export async function projectFinancial(
   }
 
   // 2. Inserir a transação financeira operacional legada
-  await sb.from("financial_transactions").insert({
+  const transaction = {
     company_id: context.companyId,
     type,
     category,
@@ -107,7 +111,12 @@ export async function projectFinancial(
     appointment_id: appointmentId,
     provider_id: providerId,
     payment_method: context.canonicalData.movement_type || null,
-  });
+  };
+  const { error } = await sb.from("financial_transactions").upsert(
+    { ...transaction, v3_origin_row_id: context.rowId },
+    { onConflict: "v3_origin_row_id", ignoreDuplicates: true },
+  );
+  if (error) throw new Error(error.message);
 }
 
 function inferBankName(filename?: string | null, desc?: string | null): string {

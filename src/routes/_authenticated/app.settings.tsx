@@ -1,3 +1,5 @@
+import { collectPages } from "@/lib/paginate";
+import { TotpSecurity } from "@/components/TotpSecurity";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -616,7 +618,7 @@ function UsersTab({
   return (
     <div className="space-y-5">
       <Card className="p-5 shadow-soft">
-        <div className="flex items-center justify-between mb-4">
+        <div className="app-section-header bg-card -mt-5 pt-5 pb-4 flex items-center justify-between">
           <div>
             <h2 className="font-semibold text-[15px]">Membros da equipe</h2>
             <p className="text-xs text-muted-foreground">
@@ -1020,15 +1022,14 @@ function PlanTab({ companyId, isOwner, qc }: { companyId?: string; isOwner: bool
     setCanceling(true);
     try {
       // 1. Carregar lista de clientes
-      const { data: clients, error: clientsErr } = await supabase
+      const clients = await collectPages((from, to) => supabase
         .from("clients")
         .select("name, phone, email")
-        .eq("company_id", companyId);
-
-      if (clientsErr) throw new Error(`Erro ao exportar clientes: ${clientsErr.message}`);
+        .eq("company_id", companyId)
+        .order("id").range(from, to));
 
       // 2. Carregar agenda em aberto (agendamentos futuros)
-      const { data: appointments, error: appErr } = await supabase
+      const appointments = await collectPages((from, to) => supabase
         .from("appointments")
         .select(`
           start_datetime, 
@@ -1042,9 +1043,8 @@ function PlanTab({ companyId, isOwner, qc }: { companyId?: string; isOwner: bool
         .eq("company_id", companyId)
         .in("status", ["SCHEDULED", "CONFIRMED"])
         .gte("start_datetime", new Date().toISOString())
-        .order("start_datetime", { ascending: true });
-
-      if (appErr) throw new Error(`Erro ao exportar agendamentos: ${appErr.message}`);
+        .order("start_datetime", { ascending: true })
+        .order("id").range(from, to));
 
       // 3. Gerar PDF de backup usando jsPDF
       const doc = new jsPDF();
@@ -1207,7 +1207,7 @@ function PlanTab({ companyId, isOwner, qc }: { companyId?: string; isOwner: bool
       await cancelSubscription({ data: { reason: finalReasonText } });
 
       toast.success(
-        "Assinatura cancelada e conta excluída. Seu backup de clientes e agenda foi baixado!",
+        "Assinatura cancelada. A exclusão da conta continua em segundo plano. O histórico de cobrança será preservado.",
       );
       setCancelDialogOpen(false);
       qc.clear();
@@ -1356,9 +1356,8 @@ function PlanTab({ companyId, isOwner, qc }: { companyId?: string; isOwner: bool
 
             <div className="p-3 bg-destructive/10 rounded-lg border border-destructive/20 text-xs leading-relaxed text-muted-foreground">
               ⚠️ <strong>Ação irreversível</strong>: ao confirmar, sua assinatura será cancelada e a
-              conta da empresa será <strong>excluída definitivamente</strong> — todos os clientes,
-              agendamentos, financeiro, importações e usuários serão apagados e o acesso à
-              plataforma será encerrado imediatamente. Antes disso, o BeautyFlow baixa um PDF de
+              conta da empresa será desativada. Os dados operacionais serão excluídos e o histórico
+              de faturas e assinaturas será preservado. Antes disso, o BeautyFlow baixa um PDF de
               backup com seus <strong>clientes cadastrados</strong> e{" "}
               <strong>agendamentos futuros em aberto</strong>.
             </div>
@@ -1427,7 +1426,7 @@ function BillingTab({ companyId }: { companyId?: string }) {
   return (
     <div className="space-y-5">
       <Card className="p-5 shadow-soft">
-        <h2 className="font-semibold text-[15px] mb-4">Assinatura</h2>
+        <h2 className="font-semibold text-[15px] app-section-header bg-card -mt-5 pt-5 pb-4">Assinatura</h2>
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
           <Info label="Plano" value={(sub.data as any)?.plans?.name ?? "—"} />
           <Info label="Valor" value={formatBRL(Number(sub.data?.amount ?? 0)) + "/mês"} />
@@ -1462,7 +1461,7 @@ function BillingTab({ companyId }: { companyId?: string }) {
       </Card>
 
       <Card className="p-5 shadow-soft">
-        <h2 className="font-semibold text-[15px] mb-3">Histórico de faturas</h2>
+        <h2 className="font-semibold text-[15px] app-section-header bg-card -mt-5 pt-5 pb-3">Histórico de faturas</h2>
         {!invoices.data?.length ? (
           <Empty text="Sem faturas ainda. Suas cobranças aparecerão aqui." />
         ) : (
@@ -1544,7 +1543,7 @@ function PreferencesTab({ companyId, qc }: { companyId?: string; qc: any }) {
 
   return (
     <Card className="p-6 shadow-soft space-y-4">
-      <h2 className="font-semibold text-[15px]">Preferências</h2>
+      <h2 className="font-semibold text-[15px] app-section-header bg-card -mt-6 pt-6 pb-2">Preferências</h2>
       <div className="grid sm:grid-cols-2 gap-3">
         <Field label="Idioma">
           <Select value={local.language} onValueChange={(v) => setLocal({ ...local, language: v })}>
@@ -1664,7 +1663,7 @@ function SecurityTab({ isAdmin, email }: { isAdmin: boolean; email?: string }) {
       const res = await verifyAndResetSystem({ data: { code: verificationCode.trim() } });
 
       if (res.ok) {
-        toast.success("Sistema zerado com sucesso!");
+        toast.success("Dados zerados. A limpeza de arquivos e contas da equipe, quando necessária, continua em segundo plano.");
         setResetDialogOpen(false);
         setVerificationCode("");
 
@@ -1718,9 +1717,7 @@ function SecurityTab({ isAdmin, email }: { isAdmin: boolean; email?: string }) {
           <UserCog className="h-4 w-4 text-muted-foreground" />
           <h2 className="font-semibold text-[15px]">Autenticação em 2 fatores</h2>
         </div>
-        <p className="text-sm text-muted-foreground">
-          Em breve. Adicione uma camada extra de segurança à sua conta.
-        </p>
+        <TotpSecurity />
       </Card>
 
       {isAdmin && (
@@ -1878,9 +1875,9 @@ const COLORS = [
 
 const servicesSchema = z.object({
   name: z.string().trim().min(2, "Nome é obrigatório").max(120),
-  price: z.coerce.number().min(0).max(100000),
-  duration_minutes: z.coerce.number().int().min(5).max(600),
-  return_days: z.coerce.number().int().min(1).max(365),
+  price: z.coerce.number<number>().min(0).max(100000),
+  duration_minutes: z.coerce.number<number>().int().min(5).max(600),
+  return_days: z.coerce.number<number>().int().min(1).max(365),
   category: z.string().optional().or(z.literal("")),
   color: z.string().optional().or(z.literal("")),
   description: z.string().max(500).optional().or(z.literal("")),
@@ -1973,7 +1970,7 @@ function ServicesTab({ companyId, qc }: { companyId?: string; qc: any }) {
 
   return (
     <div className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
+      <header className="app-section-header bg-background py-2 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="font-semibold text-lg tracking-tight">Serviços</h2>
           <p className="text-sm text-muted-foreground">

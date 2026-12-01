@@ -77,11 +77,12 @@ export function MensageriaPage() {
   const companyId = profile?.company?.id;
   const isAdmin = profile?.role === "owner" || profile?.role === "admin";
   const qc = useQueryClient();
-  const [tab, setTab] = useState<TabKey>("fila");
+  const [selectedTab, setTab] = useState<TabKey>("fila");
+  const tab = selectedTab === "dashboard" && !isAdmin ? "fila" : selectedTab;
 
   return (
     <div className="space-y-6">
-      <header className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+      <header className="app-section-header bg-background py-2 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
           <div className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-primary uppercase tracking-wider">
             <Sparkles className="h-3 w-3" /> Messaging Intelligence Engine
@@ -91,7 +92,7 @@ export function MensageriaPage() {
             A mensagem certa, para a pessoa certa, no momento certo.
           </p>
         </div>
-        {companyId && (
+        {isAdmin && companyId && (
           <EnqueueButton
             companyId={companyId}
             onDone={() => qc.invalidateQueries({ queryKey: ["mie"] })}
@@ -136,15 +137,17 @@ export function MensageriaPage() {
           <TabsTrigger value="templates">
             <Edit3 className="h-3.5 w-3.5 mr-1.5" /> Templates
           </TabsTrigger>
-          <TabsTrigger value="dashboard">
-            <BarChart3 className="h-3.5 w-3.5 mr-1.5" /> Dashboard
-          </TabsTrigger>
+          {isAdmin && (
+            <TabsTrigger value="dashboard">
+              <BarChart3 className="h-3.5 w-3.5 mr-1.5" /> Dashboard
+            </TabsTrigger>
+          )}
         </TabsList>
       </Tabs>
 
-      {tab === "fila" && companyId && <Fila companyId={companyId} />}
+      {tab === "fila" && companyId && <Fila companyId={companyId} canGenerate={isAdmin} />}
       {tab === "templates" && companyId && <Templates companyId={companyId} canEdit={isAdmin} />}
-      {tab === "dashboard" && companyId && (
+      {isAdmin && tab === "dashboard" && companyId && (
         <Dashboard companyId={companyId} plan={profile?.company?.plan ?? "starter"} />
       )}
     </div>
@@ -211,7 +214,7 @@ type QueueRow = {
   template_id: string | null;
 };
 
-function Fila({ companyId }: { companyId: string }) {
+function Fila({ companyId, canGenerate }: { companyId: string; canGenerate: boolean }) {
   const qc = useQueryClient();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<QueueRow | null>(null);
@@ -362,7 +365,9 @@ function Fila({ companyId }: { companyId: string }) {
         </div>
       ) : (list.data ?? []).length === 0 ? (
         <div className="py-16 text-center text-sm text-muted-foreground">
-          Fila vazia. Clique em "Gerar fila do RIE" para criar mensagens a partir das oportunidades.
+          {canGenerate
+                ? 'Fila vazia. Clique em "Gerar fila do RIE" para criar mensagens a partir das oportunidades.'
+                : "Fila vazia. A equipe administrativa pode gerar mensagens a partir das oportunidades."}
         </div>
       ) : (
         <ul className="divide-y">

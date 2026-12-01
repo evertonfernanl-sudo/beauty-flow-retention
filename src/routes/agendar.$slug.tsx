@@ -128,7 +128,7 @@ type Service = {
 type Professional = { id: string; name: string; color: string; specialty: string | null };
 
 function toISODate(d: Date) {
-  return d.toISOString().slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 function addDays(d: Date, n: number) {
   const c = new Date(d);
@@ -176,6 +176,9 @@ function BookingPage() {
   const [busy, setBusy] = useState<
     { start: string; end: string; professional_id: string | null }[]
   >([]);
+  const [bookingWindows, setBookingWindows] = useState<
+    Record<string, { opens_at: string | null; closes_at: string | null; zone: string }>
+  >({});
   const [loadingSlots, setLoadingSlots] = useState(false);
 
   const [name, setName] = useState("");
@@ -212,13 +215,28 @@ function BookingPage() {
   // Load busy slots for the chosen week + professional
   useEffect(() => {
     if (step !== "time") return;
+    let active = true;
     (async () => {
       setLoadingSlots(true);
-      const from = new Date(dateCursor);
-      from.setHours(0, 0, 0, 0);
-      const to = addDays(from, 7);
-
       try {
+        const dates = Array.from({ length: 7 }, (_, i) => toISODate(addDays(dateCursor, i)));
+        const windows = await Promise.all(dates.map(async (date) => {
+          const { data, error } = await supabase.rpc("public_booking_window", {
+            p_company: company.id, p_day: date,
+          });
+          if (error) throw error;
+          return [date, data?.[0]] as const;
+        }));
+        if (!active) return;
+        const byDay = Object.fromEntries(windows.flatMap(([date, window]) => window ? [[date, window]] : []));
+        setBookingWindows(byDay);
+        const openWindows = Object.values(byDay).filter((w) => w.opens_at && w.closes_at);
+        if (!openWindows.length) {
+          setBusy([]);
+          return;
+        }
+        const from = new Date(Math.min(...openWindows.map((w) => Date.parse(w.opens_at!))));
+        const to = new Date(Math.max(...openWindows.map((w) => Date.parse(w.closes_at!))));
         const { data, error } = await supabase.rpc("get_public_busy_slots", {
           p_company_id: company.id,
           p_from: from.toISOString(),
@@ -236,6 +254,7 @@ function BookingPage() {
 
         const busySlots = (data as unknown as PublicBusySlot[]) ?? [];
 
+        if (!active) return;
         setBusy(
           busySlots.map((r) => ({
             start: r.start_datetime,
@@ -244,12 +263,14 @@ function BookingPage() {
           })),
         );
       } catch (err) {
-        console.error(err);
+        if (!active) return;
+        setBookingWindows({});
         toast.error((err as Error).message || "Erro ao carregar horários ocupados.");
       } finally {
-        setLoadingSlots(false);
+        if (active) setLoadingSlots(false);
       }
     })();
+    return () => { active = false; };
   }, [step, dateCursor, professional?.id, company.id]);
 
   const weekDays = useMemo(
@@ -259,10 +280,10 @@ function BookingPage() {
 
   function slotsFor(day: Date): { time: string; iso: string; free: boolean }[] {
     if (selectedServices.length === 0) return [];
-    const start = new Date(day);
-    start.setHours(9, 0, 0, 0);
-    const end = new Date(day);
-    end.setHours(19, 0, 0, 0);
+    const window = bookingWindows[toISODate(day)];
+    if (!window?.opens_at || !window.closes_at) return [];
+    const start = new Date(window.opens_at);
+    const end = new Date(window.closes_at);
     const out: { time: string; iso: string; free: boolean }[] = [];
     const stepMs = 30 * 60 * 1000;
     const durMs = totalDuration * 60 * 1000;
@@ -277,7 +298,7 @@ function BookingPage() {
       const inPast = slotStart < Date.now() + 30 * 60 * 1000;
       const d = new Date(slotStart);
       out.push({
-        time: d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+        time: d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: window.zone }),
         iso: d.toISOString(),
         free: !overlaps && !inPast,
       });
@@ -539,7 +560,7 @@ function BookingPage() {
                 return (
                   <button
                     key={d.toISOString()}
-                    onClick={() => setSelectedDate(d)}
+                    onClick={() => { setSelectedDate(d); setSelectedTime(null); }}
                     className={`p-2 rounded-lg text-center text-xs ${isSel ? "bg-primary text-primary-foreground" : "bg-card border hover:border-primary/40"}`}
                   >
                     <div className="opacity-70">
@@ -627,6 +648,7 @@ function BookingPage() {
                   {new Date(selectedTime).toLocaleString("pt-BR", {
                     dateStyle: "full",
                     timeStyle: "short",
+                    timeZone: selectedDate ? bookingWindows[toISODate(selectedDate)]?.zone : undefined,
                   })}
                 </p>
               </div>
@@ -686,6 +708,7 @@ function BookingPage() {
                 {confirmation.when.toLocaleString("pt-BR", {
                   dateStyle: "full",
                   timeStyle: "short",
+                  timeZone: selectedDate ? bookingWindows[toISODate(selectedDate)]?.zone : undefined,
                 })}
               </span>
             </p>

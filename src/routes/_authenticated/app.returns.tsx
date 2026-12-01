@@ -182,7 +182,7 @@ export function RecoveryPage({
 
   return (
     <div className="space-y-6 pb-24">
-      <header className="flex flex-wrap items-end justify-between gap-4">
+      <header className="app-section-header bg-background py-2 flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-2 text-xs font-medium text-primary">
             <Heart className="h-3 w-3" /> Coração do BeautyFlow

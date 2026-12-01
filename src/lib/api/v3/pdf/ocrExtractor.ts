@@ -185,7 +185,7 @@ export async function extractOcrPageToCsv(
 
   const apiKey = process.env.LOVABLE_API_KEY;
   if (!apiKey) {
-    throw new Error("IA indisponível for OCR: LOVABLE_API_KEY ausente.");
+    throw new Error("OCR indisponível neste ambiente (LOVABLE_API_KEY ausente). Use um PDF com texto selecionável ou exporte o extrato em CSV.");
   }
 
   const isTextFallback = !pageImages || pageImages.length === 0;

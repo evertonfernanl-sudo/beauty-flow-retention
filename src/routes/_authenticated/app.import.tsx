@@ -548,10 +548,21 @@ function ImportV3Page() {
     },
   });
 
+  const selectableRows = filteredRows.filter((row) =>
+    row.status !== "applied" &&
+    !(row.applied_result as { duplicate_reimport?: boolean } | null)?.duplicate_reimport,
+  );
+
   const applyMut = useMutation({
     mutationFn: async (rowId: string) => applyRowV3({ data: { rowId } }),
-    onSuccess: () => {
-      toast.success("Linha aplicada");
+    onSuccess: (result) => {
+      if (result.duplicate) {
+        toast.info("Este lançamento já foi importado e não foi somado novamente.");
+      } else if (result.projectionPending) {
+        toast.warning("Linha aplicada com projeções pendentes. Use a sincronização para tentar novamente.");
+      } else {
+        toast.success(result.replayed ? "Projeções operacionais sincronizadas" : "Linha aplicada");
+      }
       qc.invalidateQueries({ queryKey: ["v3-rows", selected] });
     },
     onError: (e: any) => toast.error(e.message),
@@ -603,14 +614,23 @@ function ImportV3Page() {
         return (rowA?.row_index ?? 0) - (rowB?.row_index ?? 0);
       });
       let applied = 0;
+      let pending = 0;
+      let duplicates = 0;
       for (const rowId of sortedRowIds) {
-        await applyRowV3({ data: { rowId } });
+        const result = await applyRowV3({ data: { rowId } });
+        if (result.duplicate) {
+          duplicates++;
+          continue;
+        }
+        if (result.projectionPending) pending++;
         applied++;
       }
-      return applied;
+      return { applied, pending, duplicates };
     },
-    onSuccess: (count) => {
-      toast.success(`${count} linhas aplicadas com sucesso`);
+    onSuccess: ({ applied, pending, duplicates }) => {
+      if (duplicates) toast.info(`${duplicates} lançamentos repetidos ignorados.`);
+      if (pending) toast.warning(`${applied} linhas aplicadas. ${pending} com projeções pendentes.`);
+      else if (applied) toast.success(`${applied} linhas aplicadas com sucesso`);
       setSelectedRowIds([]);
       qc.invalidateQueries({ queryKey: ["v3-rows", selected] });
     },
@@ -668,7 +688,11 @@ function ImportV3Page() {
       if (res && "success" in res && !res.success) {
         toast.error(res.error || "Falha no pipeline V3");
       } else {
-        toast.success("Pipeline V3 executado — revisar linhas.");
+        if (res && "duplicates" in res && res.duplicates) {
+          toast.info(`${res.duplicates} lançamentos já importados foram ignorados. Revise as linhas novas.`);
+        } else {
+          toast.success("Pipeline V3 executado — revisar linhas.");
+        }
         if (res && "csvText" in res && res.csvText) {
           const blob = new Blob([res.csvText], { type: "text/csv;charset=utf-8;" });
           const url = URL.createObjectURL(blob);
@@ -744,83 +768,85 @@ function ImportV3Page() {
 
   return (
     <div className="space-y-6 max-w-6xl">
-      <div>
-        <h1 className="text-2xl font-semibold flex items-center gap-2">
-          <Sparkles className="h-6 w-6 text-primary" /> Import (SIE V3)
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Pipeline determinístico em camadas. Modelo Canônico é a fonte operacional;
-          o Snapshot Original é imutável e usado apenas para auditoria e restauração.
-        </p>
-      </div>
+      <section className="space-y-6" aria-labelledby="import-heading">
+        <header className="app-section-header bg-background py-2">
+          <h1 id="import-heading" className="text-2xl font-semibold flex items-center gap-2">
+            <Sparkles className="h-6 w-6 text-primary" /> Import (SIE V3)
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Pipeline determinístico em camadas. Modelo Canônico é a fonte operacional;
+            o Snapshot Original é imutável e usado apenas para auditoria e restauração.
+          </p>
+        </header>
 
-      <Card className="p-4 flex items-center gap-3 flex-wrap">
-        <Button onClick={() => fileRef.current?.click()} disabled={uploading} className="gap-2">
-          <Upload className="h-4 w-4" /> {uploading ? "Processando…" : "Enviar arquivo (CSV / XLSX / PDF)"}
-        </Button>
-        <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls,.pdf" className="hidden"
-               onChange={(e) => e.target.files?.[0] && onPick(e.target.files[0])} />
-        <Badge variant="outline" className="gap-1"><ShieldCheck className="h-3 w-3" /> Determinístico</Badge>
-        <Badge variant="outline">NTIEB v1.0</Badge>
-      </Card>
+        <Card className="p-4 flex items-center gap-3 flex-wrap">
+          <Button onClick={() => fileRef.current?.click()} disabled={uploading} className="gap-2">
+            <Upload className="h-4 w-4" /> {uploading ? "Processando…" : "Enviar arquivo (CSV / XLSX / PDF)"}
+          </Button>
+          <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls,.pdf" className="hidden"
+                 onChange={(e) => e.target.files?.[0] && onPick(e.target.files[0])} />
+          <Badge variant="outline" className="gap-1"><ShieldCheck className="h-3 w-3" /> Determinístico</Badge>
+          <Badge variant="outline">NTIEB v1.0</Badge>
+        </Card>
 
-      {/* PDF to CSV Direct Converter Tool */}
-      <Card className="p-5 border border-primary/20 bg-primary/5">
-        <input
-          ref={convertFileRef}
-          type="file"
-          accept=".pdf"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) onConvertPdf(f);
-          }}
-        />
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            const f = e.dataTransfer.files?.[0];
-            if (f) onConvertPdf(f);
-          }}
-          className="border-2 border-dashed border-primary/30 rounded-lg p-6 flex items-center justify-between gap-3 flex-wrap hover:border-primary/60 transition cursor-pointer"
-          onClick={() => convertFileRef.current?.click()}
-        >
-          <div className="flex items-center gap-3">
-            <Sparkles className="h-8 w-8 text-primary animate-pulse" />
-            <div>
-              <div className="font-semibold text-primary">
-                Ferramenta: Converter PDF diretamente para Planilha (CSV)
-              </div>
-              <div className="text-xs text-muted-foreground mt-0.5">
-                Arraste um PDF (nativo ou escaneado) ou clique aqui para baixar sua tabela limpa de dados em CSV. 
-                Nenhuma regra de negócio (clientes, transações ou deduplicação) será aplicada.
+        {/* PDF to CSV Direct Converter Tool */}
+        <Card className="p-5 border border-primary/20 bg-primary/5">
+          <input
+            ref={convertFileRef}
+            type="file"
+            accept=".pdf"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) onConvertPdf(f);
+            }}
+          />
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const f = e.dataTransfer.files?.[0];
+              if (f) onConvertPdf(f);
+            }}
+            className="border-2 border-dashed border-primary/30 rounded-lg p-6 flex items-center justify-between gap-3 flex-wrap hover:border-primary/60 transition cursor-pointer"
+            onClick={() => convertFileRef.current?.click()}
+          >
+            <div className="flex items-center gap-3">
+              <Sparkles className="h-8 w-8 text-primary animate-pulse" />
+              <div>
+                <div className="font-semibold text-primary">
+                  Ferramenta: Converter PDF diretamente para Planilha (CSV)
+                </div>
+                <div className="text-xs text-muted-foreground mt-0.5">
+                  Arraste um PDF (nativo ou escaneado) ou clique aqui para baixar sua tabela limpa de dados em CSV.
+                  Nenhuma regra de negócio (clientes, transações ou deduplicação) será aplicada.
+                </div>
               </div>
             </div>
+            <Button
+              variant="outline"
+              className="border-primary/40 hover:bg-primary/10 text-primary"
+              onClick={(e) => {
+                e.stopPropagation();
+                convertFileRef.current?.click();
+              }}
+              disabled={converting}
+            >
+              {converting ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" /> Convertendo…
+                </>
+              ) : (
+                <>
+                  <FileSpreadsheet className="h-4 w-4 mr-2" /> Converter PDF
+                </>
+              )}
+            </Button>
           </div>
-          <Button 
-            variant="outline"
-            className="border-primary/40 hover:bg-primary/10 text-primary"
-            onClick={(e) => {
-              e.stopPropagation();
-              convertFileRef.current?.click();
-            }} 
-            disabled={converting}
-          >
-            {converting ? (
-              <>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" /> Convertendo…
-              </>
-            ) : (
-              <>
-                <FileSpreadsheet className="h-4 w-4 mr-2" /> Converter PDF
-              </>
-            )}
-          </Button>
-        </div>
-      </Card>
+        </Card>
+      </section>
 
       <div className="space-y-4">
         {(importsQ.data ?? []).map((imp) => {
@@ -830,7 +856,7 @@ function ImportV3Page() {
             <Card key={imp.id} className={`p-4 transition-all ${isExpanded ? "border-primary ring-1 ring-primary/20" : "hover:bg-muted/10 cursor-pointer"}`}
                   onClick={() => !isExpanded && setSelected(imp.id)}>
               {/* Cabeçalho do Extrato / Importação */}
-              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+              <div className={`flex flex-col md:flex-row md:items-center md:justify-between gap-3 ${isExpanded ? "app-section-header bg-card -mt-4 pt-4 pb-2" : ""}`}>
                 <div className="flex-1 min-w-0" onClick={(e) => { if (isExpanded) { e.stopPropagation(); setSelected(null); } }}>
                   <div className="font-semibold text-sm truncate flex items-center gap-1.5 text-foreground cursor-pointer">
                     <FileText className="h-4 w-4 text-primary" /> {imp.filename}
@@ -862,8 +888,10 @@ function ImportV3Page() {
                 <div className="flex items-center gap-3 justify-between md:justify-end">
                   {(() => {
                     const homologation: HomologationStatus =
-                      (imp.homologation_status as HomologationStatus | null | undefined) ??
-                      (imp.final_state ? toHomologationStatus(imp.final_state as any) : "PENDENTE");
+                      imp.last_error || imp.status === "failed"
+                        ? "REJEITADA"
+                        : (imp.homologation_status as HomologationStatus | null | undefined) ??
+                          (imp.final_state ? toHomologationStatus(imp.final_state as any) : "PENDENTE");
                     const variant =
                       homologation === "APROVADA" ? "default" :
                       homologation === "REJEITADA" ? "destructive" :
@@ -980,10 +1008,10 @@ function ImportV3Page() {
                               <th className="p-2 text-left w-6 align-middle">
                                 <input 
                                   type="checkbox" 
-                                  checked={filteredRows.length > 0 && selectedRowIds.length === filteredRows.filter(r => r.status !== 'applied').length}
+                                  checked={selectableRows.length > 0 && selectableRows.every((row) => selectedRowIds.includes(row.id))}
                                   onChange={(e) => {
                                     if (e.target.checked) {
-                                      setSelectedRowIds(filteredRows.filter(r => r.status !== 'applied').map(r => r.id));
+                                      setSelectedRowIds(selectableRows.map((row) => row.id));
                                     } else {
                                       setSelectedRowIds([]);
                                     }
@@ -1123,12 +1151,13 @@ function ImportV3Page() {
                               const sugg = r.suggestions ?? {};
                               const isSkipped = r.status === "skipped";
                               const isApplied = r.status === "applied";
+                              const isReimportDuplicate = r.applied_result?.duplicate_reimport === true;
                               const isExpenseRow = sugg.type?.startsWith("EXPENSE");
                               
                               return (
                                 <tr key={r.id} className={`border-t transition-colors ${isSkipped ? "opacity-50 line-through text-muted-foreground bg-muted/20" : ""} ${isApplied ? "bg-muted/5 text-muted-foreground" : ""}`}>
                                   <td className="p-2">
-                                    {!isApplied && (
+                                    {!isApplied && !isReimportDuplicate && (
                                       <input 
                                         type="checkbox"
                                         checked={selectedRowIds.includes(r.id)}
@@ -1251,14 +1280,22 @@ function ImportV3Page() {
                                     }>
                                       {r.status === "applied" ? <CheckCircle2 className="h-3 w-3 mr-1 inline" /> : <AlertCircle className="h-3 w-3 mr-1 inline" />}
                                       {r.status === "applied" ? "Aplicado" : 
-                                       r.status === "skipped" ? "Ignorado" : 
+                                       r.status === "skipped" ? (isReimportDuplicate ? "Já importado" : "Ignorado") :
                                        r.status === "LINE_FAILED" ? "Falha" : 
                                        "Pendente"}
                                     </Badge>
                                     {r.possible_duplicate && <Badge variant="destructive" className="ml-1">DUP</Badge>}
                                   </td>
                                   <td className="p-2 flex gap-1 justify-end">
-                                    {!isApplied && r.status !== "LINE_FAILED" && (
+                                    {isApplied && (
+                                      <Button size="sm" variant="outline" className="h-7"
+                                        onClick={() => applyMut.mutate(r.id)}
+                                        disabled={applyMut.isPending}
+                                      >
+                                        Sincronizar projeções
+                                      </Button>
+                                    )}
+                                    {!isApplied && !isReimportDuplicate && r.status !== "LINE_FAILED" && (
                                       <>
                                         {isSkipped ? (
                                           <Button 

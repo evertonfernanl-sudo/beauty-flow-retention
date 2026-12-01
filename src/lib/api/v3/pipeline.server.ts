@@ -1543,6 +1543,7 @@ function daysBetween(a: string, b: string): number {
 
 export type TerminalReason =
   | "SCHEMA_MISMATCH"
+  | "PROCESSING_FAILED"
   | "HEADER_FAILED"
   | "MAP_FAILED"
   | "OCR_TIMEOUT"
@@ -1558,7 +1559,7 @@ export function computeFinalState(stats: {
   review: number;
 }): FinalState {
   // Precedência determinística (Item 3)
-  if (stats.terminal === "SCHEMA_MISMATCH") return "FAILED";
+  if (stats.terminal === "SCHEMA_MISMATCH" || stats.terminal === "PROCESSING_FAILED") return "FAILED";
   if (stats.terminal === "HEADER_FAILED" || stats.headerFailed) return "FAILED";
   if (stats.terminal === "MAP_FAILED") return "FAILED";
   if (stats.terminal === "OCR_TIMEOUT") return "REVIEW";
@@ -2224,6 +2225,7 @@ export async function runPipeline(
 
   } catch (err: any) {
     lastError = err?.message ?? String(err);
+    terminal ??= "PROCESSING_FAILED";
     throw err;
   } finally {
     // Item 3 — computeFinalState é SEMPRE executado.
@@ -2372,11 +2374,19 @@ export async function runPipeline(
 // Aplicar linha → v3_financial_transactions
 // ============================================================
 
-export async function applyRow(sb: SB, args: { rowId: string }): Promise<{ ok: boolean }> {
+export async function applyRow(sb: SB, args: { rowId: string }): Promise<{ ok: boolean; replayed: boolean; duplicate?: boolean }> {
   const { data: row, error } = await sb
     .from("v3_import_rows").select("*").eq("id", args.rowId).single();
   if (error || !row) throw new Error("Linha não encontrada");
   if (row.status === "LINE_FAILED") throw new Error("Linha em falha — não pode ser aplicada");
+  if (row.status === "skipped" && (row.applied_result as { duplicate_reimport?: boolean } | null)?.duplicate_reimport) {
+    return { ok: false, replayed: false, duplicate: true };
+  }
+
+  if (row.status === "applied" && (row.applied_result as { transaction_id?: string } | null)?.transaction_id) {
+    return { ok: true, replayed: true };
+  }
+
 
   const canonical = row.canonical as CanonicalRow;
   const sugg = (row.suggestions ?? {}) as Record<string, any>;
@@ -2456,39 +2466,36 @@ export async function applyRow(sb: SB, args: { rowId: string }): Promise<{ ok: b
   }
 
   // --- LANÇAR NA TABELA FINANCEIRA (CAIXA) ---
-  const { data: tx, error: txErr } = await sb.from("v3_financial_transactions").insert({
-    company_id: row.company_id,
-    v3_row_id: row.id,
-    type,
-    category: subtype,
-    description: canonical.description ?? "(sem descrição)",
-    amount,
-    transaction_date: canonical.transaction_date,
-    client_id: clientId,
-    service_id: row.resolved_service_id,
-    is_personal: isPersonal,
-    revenue_type: subtype === "APORTE" ? "APORTE" : null,
-    notes: JSON.stringify({ canonical, suggestions: sugg, provider_id: providerId }),
-    engine: "v3",
-  } as any).select("id").single();
-  if (txErr) throw new Error(txErr.message);
+  const { data: applied, error: txErr } = await sb.rpc("apply_v3_financial_row", {
+    p_row_id: row.id,
+    p_payload: {
+      type,
+      category: subtype,
+      description: canonical.description ?? "(sem descrição)",
+      amount,
+      transaction_date: canonical.transaction_date,
+      client_id: clientId,
+      provider_id: providerId,
+      is_personal: isPersonal,
+      revenue_type: subtype === "APORTE" ? "APORTE" : null,
+      notes: JSON.stringify({ canonical, suggestions: sugg, provider_id: providerId }),
+    },
+  });
+  if (txErr || !applied) throw new Error(txErr?.message ?? "Lançamento não confirmado.");
 
-  await sb.from("v3_import_rows").update({
-    status: "applied",
-    applied_result: { transaction_id: tx.id, provider_id: providerId, applied_at: new Date().toISOString() },
-    resolved_client_id: clientId,
-  } as any).eq("id", row.id);
+  if (applied.duplicate) return { ok: false, replayed: false, duplicate: true };
+  if (!applied.created) return { ok: true, replayed: true };
 
   await auditLog(sb, {
     importId: row.import_id, companyId: row.company_id, rowId: row.id,
     stage: "persistence", event: "APPLY",
     input: { canonical, suggestions: sugg } as any,
-    output: { transaction_id: tx.id } as any,
+    output: { transaction_id: applied.transaction_id } as any,
     reason: `Aplicado como ${subtype} valor R$ ${amount}`,
     responsavel: "Usuário",
   });
 
-  return { ok: true };
+  return { ok: true, replayed: false };
 }
 
 async function executePdfOcr(buffer: Uint8Array, filename: string): Promise<string> {

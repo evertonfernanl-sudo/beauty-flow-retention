@@ -14,6 +14,12 @@ export type Database = {
   }
   public: {
     Tables: {
+      system_reset_challenges: {
+        Row: { company_id: string; user_id: string; digest: string; expires_at: string; attempts: number }
+        Insert: { company_id: string; user_id: string; digest: string; expires_at: string; attempts?: number }
+        Update: { company_id?: string; user_id?: string; digest?: string; expires_at?: string; attempts?: number }
+        Relationships: []
+      }
       app_logs: {
         Row: {
           created_at: string
@@ -43,6 +49,7 @@ export type Database = {
       }
       appointments: {
         Row: {
+          v3_origin_row_id: string | null
           cancellation_reason: string | null
           client_id: string | null
           company_id: string
@@ -60,6 +67,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          v3_origin_row_id?: string | null
           cancellation_reason?: string | null
           client_id?: string | null
           company_id: string
@@ -77,6 +85,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          v3_origin_row_id?: string | null
           cancellation_reason?: string | null
           client_id?: string | null
           company_id?: string
@@ -226,6 +235,7 @@ export type Database = {
       }
       campaigns: {
         Row: {
+          open_attempt_count: number | null
           company_id: string
           created_at: string
           id: string
@@ -238,6 +248,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          open_attempt_count?: number | null
           company_id: string
           created_at?: string
           id?: string
@@ -250,6 +261,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          open_attempt_count?: number | null
           company_id?: string
           created_at?: string
           id?: string
@@ -690,10 +702,15 @@ export type Database = {
       }
       financial_transactions: {
         Row: {
+          v3_origin_row_id: string | null
+          legacy_origin_import_id: string | null
+          legacy_origin_row_index: number | null
           account_source: string | null
           amount: number
           appointment_id: string | null
           category: string
+          client_id: string | null
+          client_name: string | null
           company_id: string
           created_at: string
           created_by: string | null
@@ -709,10 +726,15 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          v3_origin_row_id?: string | null
+          legacy_origin_import_id?: string | null
+          legacy_origin_row_index?: number | null
           account_source?: string | null
           amount: number
           appointment_id?: string | null
           category: string
+          client_id?: string | null
+          client_name?: string | null
           company_id: string
           created_at?: string
           created_by?: string | null
@@ -728,10 +750,15 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          v3_origin_row_id?: string | null
+          legacy_origin_import_id?: string | null
+          legacy_origin_row_index?: number | null
           account_source?: string | null
           amount?: number
           appointment_id?: string | null
           category?: string
+          client_id?: string | null
+          client_name?: string | null
           company_id?: string
           created_at?: string
           created_by?: string | null
@@ -747,6 +774,13 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "financial_transactions_company_client_fkey"
+            columns: ["company_id", "client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["company_id", "id"]
+          },
           {
             foreignKeyName: "financial_transactions_appointment_id_fkey"
             columns: ["appointment_id"]
@@ -2470,6 +2504,7 @@ export type Database = {
       }
       return_opportunities: {
         Row: {
+          v3_origin_row_id: string | null
           client_id: string
           company_id: string
           contacted: boolean
@@ -2486,6 +2521,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          v3_origin_row_id?: string | null
           client_id: string
           company_id: string
           contacted?: boolean
@@ -2502,6 +2538,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          v3_origin_row_id?: string | null
           client_id?: string
           company_id?: string
           contacted?: boolean
@@ -3827,6 +3864,57 @@ export type Database = {
       }
     }
     Functions: {
+      flag_v3_reimported_rows: {
+        Args: { p_import_id: string }
+        Returns: number
+      }
+      project_v3_behavior_and_learning: {
+        Args: { p_row_id: string }
+        Returns: undefined
+      }
+      public_booking_window: {
+        Args: { p_company: string; p_day: string }
+        Returns: { opens_at: string | null; closes_at: string | null; zone: string }[]
+      }
+      cancel_company_preserving_billing: {
+        Args: { p_actor: string; p_reason: string }
+        Returns: undefined
+      }
+      financial_daily_totals: {
+        Args: { p_company: string; p_from?: string; p_to?: string }
+        Returns: { transaction_date: string; type: "INCOME" | "EXPENSE"; is_personal: boolean; status: string; amount: number }[]
+      }
+      company_history_months: {
+        Args: { p_company: string }
+        Returns: { financial: string[]; appointments: string[] }
+      }
+      merge_company_clients: {
+        Args: { p_actor: string; p_source: string; p_target: string }
+        Returns: undefined
+      }
+      apply_v3_financial_row: {
+        Args: { p_row_id: string; p_payload: Json }
+        Returns: { transaction_id?: string; created: boolean; duplicate?: boolean }
+      }
+      reset_company_data: {
+        Args: { p_company_id: string; p_user_id: string; p_digest: string }
+        Returns: boolean
+      }
+      create_onboarding_company: {
+        Args: {
+          p_user_id: string
+          p_name: string
+          p_phone: string | null
+          p_owner_name: string
+          p_email: string
+          p_vertical: string
+        }
+        Returns: { company_id: string; already_existed: boolean }[]
+      }
+      consume_system_reset_challenge: {
+        Args: { p_company_id: string; p_user_id: string; p_digest: string }
+        Returns: boolean
+      }
       accept_invitation: { Args: { _token: string }; Returns: string }
       assign_user_role: {
         Args: {

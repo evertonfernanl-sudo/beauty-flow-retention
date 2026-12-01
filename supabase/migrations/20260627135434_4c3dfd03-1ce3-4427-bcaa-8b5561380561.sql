@@ -48,6 +48,17 @@ CREATE TRIGGER set_providers_updated_at
   BEFORE UPDATE ON public.providers
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
-ALTER TABLE public.financial_transactions
-  ADD CONSTRAINT financial_transactions_provider_id_fkey
-  FOREIGN KEY (provider_id) REFERENCES public.providers(id) ON DELETE SET NULL;
+-- The earlier providers migration may already have created this foreign key.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.financial_transactions'::regclass
+      AND conname = 'financial_transactions_provider_id_fkey'
+  ) THEN
+    ALTER TABLE public.financial_transactions
+      ADD CONSTRAINT financial_transactions_provider_id_fkey
+      FOREIGN KEY (provider_id) REFERENCES public.providers(id) ON DELETE SET NULL;
+  END IF;
+END;
+$$;

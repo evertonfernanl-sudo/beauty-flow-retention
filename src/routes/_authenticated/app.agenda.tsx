@@ -1,5 +1,9 @@
+import { NewClientDialog } from "@/components/new-client-dialog";
+import { collectPages } from "@/lib/paginate";
+import { findAvailableAppointmentStart } from "@/lib/appointment-availability";
+import { addDays, addMonths, format, parseISO, startOfWeek } from "date-fns";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useCurrentProfile } from "@/lib/hooks/use-current-profile";
@@ -86,7 +90,7 @@ const schema = z.object({
   professional_id: z.string().uuid("Selecione o profissional").optional().nullable(),
   date: z.string().min(1, "Data obrigatória"),
   time: z.string().min(1, "Hora obrigatória"),
-  price: z.coerce.number().min(0).optional(),
+  price: z.coerce.number<number>().min(0).optional(),
   notes: z.string().max(500).optional().or(z.literal("")),
 });
 
@@ -104,7 +108,7 @@ function toISODate(d: Date) {
   return d.toISOString().slice(0, 10);
 }
 
-function periodToRange(p: PeriodState): { from: Date; to: Date; label: string } {
+function periodToRange(p: PeriodState, weekMode: "rolling" | "calendar" = "rolling"): { from: Date; to: Date; label: string } {
   const now = new Date();
   if (p.mode === "today") {
     const base = p.date ? new Date(p.date + "T00:00:00") : new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -116,6 +120,16 @@ function periodToRange(p: PeriodState): { from: Date; to: Date; label: string } 
       from,
       to,
       label: from.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long", year: "numeric" }),
+    };
+  }
+  if (p.mode === "week" && weekMode === "calendar") {
+    const from = startOfWeek(now, { weekStartsOn: 1 });
+    const to = addDays(from, 7);
+    const lastDay = addDays(from, 6);
+    return {
+      from,
+      to,
+      label: `${format(from, "dd/MM/yyyy")} a ${format(lastDay, "dd/MM/yyyy")}`,
     };
   }
   if (p.mode === "week") {
@@ -175,6 +189,7 @@ function AgendaPage() {
     }
   }, [searchParams.newAppt, navigate]);
 
+  const [newClientOpen, setNewClientOpen] = useState(false);
   const isEmployee = profile?.role === "employee";
   const isAdm = profile?.role === "owner" || profile?.role === "admin";
   const shouldRestrictAgenda = isEmployee && !profile?.permissions?.view_other_professionals_agenda;
@@ -211,31 +226,24 @@ function AgendaPage() {
     enabled: !!companyId,
     queryKey: ["appt-history-buckets", companyId],
     queryFn: async () => {
-      const { data } = await supabase
-        .from("appointments")
-        .select("start_datetime")
-        .eq("company_id", companyId!)
-        .order("start_datetime", { ascending: false })
-        .limit(2000);
-      return extractBuckets((data ?? []).map((r: any) => r.start_datetime?.slice(0, 10)));
+      const { data, error } = await supabase.rpc("company_history_months", { p_company: companyId! });
+      if (error) throw error;
+      return extractBuckets(data?.appointments ?? []);
     },
   });
 
   // Available months/years for financial transactions
   const txHistory = useQuery({
-    enabled: !!companyId,
+    enabled: !!companyId && isAdm,
     queryKey: ["tx-history-buckets", companyId],
     queryFn: async () => {
-      const { data } = await supabase
-        .from("financial_transactions")
-        .select("transaction_date")
-        .eq("company_id", companyId!)
-        .order("transaction_date", { ascending: false });
-      return extractBuckets((data ?? []).map((r: any) => r.transaction_date));
+      const { data, error } = await supabase.rpc("company_history_months", { p_company: companyId! });
+      if (error) throw error;
+      return extractBuckets(data?.financial ?? []);
     },
   });
 
-  const agendaRange = useMemo(() => periodToRange(agendaPeriod), [agendaPeriod]);
+  const agendaRange = useMemo(() => periodToRange(agendaPeriod, "calendar"), [agendaPeriod]);
   const expensesRange = useMemo(() => periodToRange(expensesPeriod), [expensesPeriod]);
   const incomeRange = useMemo(() => periodToRange(incomePeriod), [incomePeriod]);
 
@@ -254,7 +262,7 @@ function AgendaPage() {
       let q = supabase
         .from("appointments")
         .select(
-          "id, start_datetime, end_datetime, status, price, notes, cancellation_reason, client_id, service_id, professional_id, clients(name, phone), services(name, duration_minutes, price), professionals(name)",
+          "id, company_id, start_datetime, end_datetime, status, price, notes, cancellation_reason, client_id, service_id, professional_id, clients(name, phone), services(name, duration_minutes, price), professionals(name)",
         )
         .eq("company_id", companyId!)
         .gte("start_datetime", agendaRange.from.toISOString())
@@ -264,56 +272,50 @@ function AgendaPage() {
       if (shouldRestrictAgenda && myProfessional) {
         q = q.eq("professional_id", myProfessional.id);
       }
-      const { data, error } = await q;
-      if (error) throw error;
-      return data;
+      return collectPages((from, to) => q.order("id").range(from, to));
     },
   });
 
   // Current month income + scheduled value (estimativa)
   const estimativa = useQuery({
-    enabled: !!companyId,
+    enabled: !!companyId && isAdm,
     queryKey: ["estimativa-faturamento", companyId],
     queryFn: async () => {
       const now = new Date();
       const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
       const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-      const [txRes, apptRes] = await Promise.all([
-        supabase
-          .from("financial_transactions")
-          .select("amount, type, transaction_date")
-          .eq("company_id", companyId!)
-          .eq("type", "INCOME")
-          .gte("transaction_date", toISODate(monthStart))
-          .lt("transaction_date", toISODate(monthEnd)),
-        supabase
-          .from("appointments")
-          .select("price, status, start_datetime")
+      const [txRes, appointments] = await Promise.all([
+        supabase.rpc("financial_daily_totals", {
+          p_company: companyId!, p_from: toISODate(monthStart), p_to: toISODate(monthEnd),
+        }),
+        collectPages((from, to) => supabase.from("appointments")
+          .select("price")
           .eq("company_id", companyId!)
           .in("status", ["SCHEDULED", "CONFIRMED"])
           .gte("start_datetime", monthStart.toISOString())
-          .lt("start_datetime", monthEnd.toISOString()),
+          .lt("start_datetime", monthEnd.toISOString())
+          .order("id").range(from, to)),
       ]);
-      const received = (txRes.data ?? []).reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0);
-      const scheduled = (apptRes.data ?? []).reduce((s: number, r: any) => s + Number(r.price ?? 0), 0);
+      if (txRes.error) throw txRes.error;
+      const received = (txRes.data ?? []).reduce((total, row) =>
+        total + (row.type === "INCOME" ? Number(row.amount) : 0), 0);
+      const scheduled = appointments.reduce((total, row) => total + Number(row.price ?? 0), 0);
       return { received, scheduled, total: received + scheduled, monthStart, monthEnd };
     },
   });
 
   // Cash flow chart data (current month, daily)
   const cashflowMonth = useQuery({
-    enabled: !!companyId,
+    enabled: !!companyId && isAdm,
     queryKey: ["cashflow-month", companyId],
     queryFn: async () => {
       const now = new Date();
       const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
       const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-      const { data } = await supabase
-        .from("financial_transactions")
-        .select("amount, type, transaction_date")
-        .eq("company_id", companyId!)
-        .gte("transaction_date", toISODate(monthStart))
-        .lt("transaction_date", toISODate(monthEnd));
+      const { data, error } = await supabase.rpc("financial_daily_totals", {
+        p_company: companyId!, p_from: toISODate(monthStart), p_to: toISODate(monthEnd),
+      });
+      if (error) throw error;
       const map = new Map<string, { date: string; Entradas: number; Saídas: number }>();
       const cur = new Date(monthStart);
       while (cur < monthEnd) {
@@ -336,10 +338,10 @@ function AgendaPage() {
   });
 
   const expensesList = useQuery({
-    enabled: !!companyId,
+    enabled: !!companyId && isAdm,
     queryKey: ["expenses", companyId, expensesRange.from.toISOString(), expensesRange.to.toISOString()],
     queryFn: async () => {
-      const { data, error } = await supabase
+      return collectPages((from, to) => supabase
         .from("financial_transactions")
         .select(`
           *,
@@ -365,17 +367,15 @@ function AgendaPage() {
         .lt("transaction_date", toISODate(expensesRange.to))
         .order("transaction_date", { ascending: false })
         .order("created_at", { ascending: true })
-        .limit(500);
-      if (error) throw error;
-      return data ?? [];
+        .order("id").range(from, to));
     },
   });
 
   const incomeList = useQuery({
-    enabled: !!companyId,
+    enabled: !!companyId && isAdm,
     queryKey: ["incomes", companyId, incomeRange.from.toISOString(), incomeRange.to.toISOString()],
     queryFn: async () => {
-      const { data, error } = await supabase
+      return collectPages((from, to) => supabase
         .from("financial_transactions")
         .select(`
           *,
@@ -401,9 +401,7 @@ function AgendaPage() {
         .lt("transaction_date", toISODate(incomeRange.to))
         .order("transaction_date", { ascending: false })
         .order("created_at", { ascending: true })
-        .limit(500);
-      if (error) throw error;
-      return data ?? [];
+        .order("id").range(from, to));
     },
   });
 
@@ -479,6 +477,65 @@ function AgendaPage() {
     form.setValue("price", sum);
   }, [selectedServiceIds]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  function requestSlotKey(values: Pick<z.infer<typeof schema>, "date" | "time" | "professional_id" | "service_ids">) {
+    return JSON.stringify([values.date, values.time, values.professional_id, values.service_ids]);
+  }
+
+  const [appointmentConflict, setAppointmentConflict] = useState<{
+    requestKey: string;
+    suggestion?: Date;
+  } | null>(null);
+  const conflict = appointmentConflict?.requestKey === requestSlotKey({
+    date: form.watch("date"),
+    time: form.watch("time"),
+    professional_id: form.watch("professional_id"),
+    service_ids: selectedServiceIds,
+  }) ? appointmentConflict : null;
+
+  async function suggestAppointmentStart(
+    company: string,
+    professional: string,
+    date: string,
+    after: Date,
+    duration: number,
+  ) {
+    const requestedDay = parseISO(date);
+    const days = Array.from({ length: 7 }, (_, index) =>
+      format(addDays(requestedDay, index), "yyyy-MM-dd"),
+    );
+    const schedule = await Promise.all(days.map((day) =>
+      supabase.rpc("public_booking_window", { p_company: company, p_day: day }),
+    ));
+    const windows = schedule.flatMap(({ data, error }) => {
+      if (error) throw error;
+      return (data ?? []).flatMap(({ opens_at, closes_at }) => {
+        if (!opens_at || !closes_at) return [];
+        const start = Date.parse(opens_at);
+        const end = Date.parse(closes_at);
+        return start < end ? [{ start, end }] : [];
+      });
+    }).sort((left, right) => left.start - right.start);
+
+    if (!windows.length) return null;
+    const busy = await collectPages((from, to) => supabase.from("appointments")
+      .select("start_datetime,end_datetime")
+      .eq("company_id", company)
+      .eq("professional_id", professional)
+      .in("status", ["SCHEDULED", "CONFIRMED", "COMPLETED", "BLOCKED"])
+      .lt("start_datetime", new Date(windows[windows.length - 1].end).toISOString())
+      .gt("end_datetime", new Date(windows[0].start).toISOString())
+      .order("start_datetime")
+      .order("id")
+      .range(from, to));
+
+    const earliest = Math.max(after.getTime() + 60_000, Date.now());
+    for (const window of windows) {
+      const start = findAvailableAppointmentStart(window.start, window.end, earliest, duration, busy);
+      if (start !== null) return new Date(start);
+    }
+    return null;
+  }
+
   async function onCreate(values: z.infer<typeof schema>) {
     if (!companyId) return;
     const selectedSvcs = values.service_ids
@@ -492,29 +549,46 @@ function AgendaPage() {
     const sumPrices = selectedSvcs.reduce((acc, s) => acc + Number(s.price ?? 0), 0);
     const customPrice = values.price !== undefined ? Number(values.price) : sumPrices;
 
+    setAppointmentConflict(null);
+    const professionalId = shouldRestrictAgenda ? myProfessional?.id ?? null : values.professional_id || null;
     let currentStart = startDt;
-    for (const svc of selectedSvcs) {
+    let totalDuration = 0;
+    const appointments = selectedSvcs.map((svc) => {
       const duration = svc.duration_minutes ?? 60;
+      totalDuration += duration;
       const endDt = new Date(currentStart.getTime() + duration * 60_000);
       const svcPrice = sumPrices > 0 ? customPrice * (Number(svc.price ?? 0) / sumPrices) : 0;
-      const { error } = await supabase.from("appointments").insert({
+      const appointment = {
         company_id: companyId,
         client_id: values.client_id,
         service_id: svc.id,
-        professional_id: shouldRestrictAgenda
-          ? (myProfessional?.id ?? null)
-          : values.professional_id || null,
+        professional_id: professionalId,
         start_datetime: currentStart.toISOString(),
         end_datetime: endDt.toISOString(),
         price: svcPrice,
         notes: values.notes || null,
-        status: "SCHEDULED",
-      });
-      if (error) {
-        toast.error(error.message);
-        return;
-      }
+        status: "SCHEDULED" as const,
+      };
       currentStart = endDt;
+      return appointment;
+    });
+    const { error } = await supabase.from("appointments").insert(appointments);
+    if (error) {
+      if (error.code === "23P01" && error.message.includes("exclude_overlapping_appointments")) {
+        const requestKey = requestSlotKey(values);
+        setAppointmentConflict({ requestKey });
+        if (professionalId) {
+          try {
+            const suggestion = await suggestAppointmentStart(companyId, professionalId, values.date, startDt, totalDuration);
+            if (suggestion) setAppointmentConflict({ requestKey, suggestion });
+          } catch {
+            toast.error("Não foi possível consultar o próximo horário disponível.");
+          }
+        }
+      } else {
+        toast.error(error.message);
+      }
+      return;
     }
     toast.success("Atendimento agendado!");
     form.reset({
@@ -561,101 +635,110 @@ function AgendaPage() {
 
   return (
     <div className="space-y-6 pb-24">
-      {/* === AGENDA === */}
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Agenda</h1>
-          <p className="text-sm text-muted-foreground">{agendaRange.label}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => setNewApptOpen(true)} className="hidden md:flex">
-            <Plus className="h-4 w-4 mr-1" /> Agendar
+      <section className="space-y-4" aria-labelledby="agenda-heading">
+        <header className="app-section-header bg-background py-2 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 id="agenda-heading" className="text-2xl font-semibold tracking-tight">Agenda</h1>
+            <p className="text-sm text-muted-foreground">{agendaRange.label}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {isEmployee && (
+              <NewClientDialog companyId={companyId} open={newClientOpen} onOpenChange={setNewClientOpen}>
+                <Button variant="outline"><Plus className="h-4 w-4 mr-1" /> Cliente</Button>
+              </NewClientDialog>
+            )}
+            <Button onClick={() => setNewApptOpen(true)} className="hidden md:flex">
+              <Plus className="h-4 w-4 mr-1" /> Agendar
+            </Button>
+            {isAdm && (
+              <Button onClick={() => setBlockDialogOpen(true)} variant="outline" className="hidden md:flex">
+                <X className="h-4 w-4 mr-1" /> Bloquear Horário
+              </Button>
+            )}
+            <PeriodFilter
+              value={agendaPeriod}
+              onChange={setAgendaPeriod}
+              months={apptHistory.data?.months ?? []}
+              years={apptHistory.data?.years ?? []}
+            />
+          </div>
+        </header>
+
+        {/* Mobile Actions: placed below date filters and before daily list */}
+        <div className="flex flex-col gap-2 md:hidden w-full">
+          <Button onClick={() => setNewApptOpen(true)} className="w-full">
+            <Plus className="h-4 w-4 mr-1" /> Novo Agendamento
           </Button>
           {isAdm && (
-            <Button onClick={() => setBlockDialogOpen(true)} variant="outline" className="hidden md:flex">
+            <Button onClick={() => setBlockDialogOpen(true)} variant="outline" className="w-full">
               <X className="h-4 w-4 mr-1" /> Bloquear Horário
             </Button>
           )}
-          <PeriodFilter
-            value={agendaPeriod}
-            onChange={setAgendaPeriod}
-            months={apptHistory.data?.months ?? []}
-            years={apptHistory.data?.years ?? []}
-          />
-        </div>
-      </header>
-
-      {/* Mobile Actions: placed below date filters and before daily list */}
-      <div className="flex flex-col gap-2 md:hidden w-full">
-        <Button onClick={() => setNewApptOpen(true)} className="w-full">
-          <Plus className="h-4 w-4 mr-1" /> Novo Agendamento
-        </Button>
-        {isAdm && (
-          <Button onClick={() => setBlockDialogOpen(true)} variant="outline" className="w-full">
-            <X className="h-4 w-4 mr-1" /> Bloquear Horário
-          </Button>
-        )}
-      </div>
-
-      <Card className="p-4 space-y-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Buscar cliente, telefone ou serviço..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-9"
-            />
-          </div>
-          <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as StatusFilter)}>
-            <SelectTrigger className="w-[180px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">Todos os status</SelectItem>
-              <SelectItem value="SCHEDULED">Agendados</SelectItem>
-              <SelectItem value="CONFIRMED">Confirmados</SelectItem>
-              <SelectItem value="COMPLETED">Concluídos</SelectItem>
-              <SelectItem value="CANCELLED">Cancelados</SelectItem>
-              <SelectItem value="NO_SHOW">Faltas</SelectItem>
-            </SelectContent>
-          </Select>
         </div>
 
-        {list.isLoading ? (
-          <p className="text-sm text-muted-foreground py-12 text-center">Carregando…</p>
-        ) : !filtered.length ? (
-          <div className="py-16 text-center">
-            <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-secondary text-primary">
-              <CalendarIcon className="h-5 w-5" />
+        <Card className="p-4 space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Buscar cliente, telefone ou serviço..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="pl-9"
+              />
             </div>
-            <p className="mt-3 font-medium">Nada agendado neste período</p>
-            <p className="text-sm text-muted-foreground">
-              Aproveite para cadastrar o próximo atendimento.
-            </p>
+            <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as StatusFilter)}>
+              <SelectTrigger className="w-[180px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">Todos os status</SelectItem>
+                <SelectItem value="SCHEDULED">Agendados</SelectItem>
+                <SelectItem value="CONFIRMED">Confirmados</SelectItem>
+                <SelectItem value="COMPLETED">Concluídos</SelectItem>
+                <SelectItem value="CANCELLED">Cancelados</SelectItem>
+                <SelectItem value="NO_SHOW">Faltas</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
-        ) : (
-          <GroupedList
-            items={filtered}
-            mode={agendaPeriod.mode}
-            onComplete={markCompleted}
-            onConfirm={confirmAppointment}
-            onChanged={() =>
-              queryClient.invalidateQueries({ queryKey: ["appointments", companyId] })
-            }
-            services={services.data ?? []}
-            professionals={professionals.data ?? []}
-            shouldRestrictAgenda={shouldRestrictAgenda}
-            myProfessional={myProfessional}
-            onSendFeedback={setFeedbackAppt}
-          />
-        )}
-      </Card>
+
+          {list.isLoading ? (
+            <p className="text-sm text-muted-foreground py-12 text-center">Carregando…</p>
+          ) : !filtered.length ? (
+            <div className="py-16 text-center">
+              <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-secondary text-primary">
+                <CalendarIcon className="h-5 w-5" />
+              </div>
+              <p className="mt-3 font-medium">Nada agendado neste período</p>
+              <p className="text-sm text-muted-foreground">
+                Aproveite para cadastrar o próximo atendimento.
+              </p>
+            </div>
+          ) : (
+            <GroupedList
+              items={filtered}
+              mode={agendaPeriod.mode}
+              onComplete={markCompleted}
+              onConfirm={confirmAppointment}
+              onChanged={() =>
+                queryClient.invalidateQueries({ queryKey: ["appointments", companyId] })
+              }
+              services={services.data ?? []}
+              professionals={professionals.data ?? []}
+              shouldRestrictAgenda={shouldRestrictAgenda}
+              myProfessional={myProfessional}
+              onSendFeedback={setFeedbackAppt}
+            />
+          )}
+        </Card>
+      </section>
 
       {/* Hidden dialog wired to be opened externally (kept for parity) */}
-      <Dialog open={newApptOpen} onOpenChange={setNewApptOpen}>
-        <DialogContent>
+      <Dialog open={newApptOpen} onOpenChange={(open) => {
+        if (!open) setAppointmentConflict(null);
+        setNewApptOpen(open);
+      }}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
           <DialogHeader>
             <DialogTitle>Novo agendamento</DialogTitle>
           </DialogHeader>
@@ -735,6 +818,24 @@ function AgendaPage() {
               <Label>Observações</Label>
               <Textarea rows={2} {...form.register("notes")} />
             </div>
+            {conflict && (
+              <div role="status" className="space-y-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">
+                <p>Este profissional já tem um agendamento nesse horário.</p>
+                {form.formState.isSubmitting && !conflict.suggestion && <p>Buscando outro horário…</p>}
+                {conflict.suggestion && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => {
+                    const suggestion = conflict.suggestion;
+                    if (!suggestion) return;
+                    form.setValue("date", format(suggestion, "yyyy-MM-dd"), { shouldDirty: true });
+                    form.setValue("time", format(suggestion, "HH:mm"), { shouldDirty: true });
+                    setAppointmentConflict(null);
+                  }}>
+                    Usar {format(conflict.suggestion, "dd/MM 'às' HH:mm")}
+                  </Button>
+                )}
+                {!form.formState.isSubmitting && !conflict.suggestion && <p>Escolha outro horário na agenda.</p>}
+              </div>
+            )}
             <DialogFooter>
               <Button type="submit" disabled={form.formState.isSubmitting}>
                 Agendar
@@ -744,184 +845,188 @@ function AgendaPage() {
         </DialogContent>
       </Dialog>
 
-      <BlockSlotDialog
-        open={blockDialogOpen}
-        onOpenChange={setBlockDialogOpen}
-        companyId={companyId || null}
-        onChanged={() => {
-          queryClient.invalidateQueries({ queryKey: ["appointments", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
-        }}
-      />
+      {isAdm && (
+        <>
+          <BlockSlotDialog
+            open={blockDialogOpen}
+            onOpenChange={setBlockDialogOpen}
+            companyId={companyId || null}
+            onChanged={() => {
+              queryClient.invalidateQueries({ queryKey: ["appointments", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
+            }}
+          />
 
-      {/* === SECTION 1: ESTIMATIVA + CASH FLOW === */}
-      <Card className="p-5 shadow-soft">
-        <div className="flex items-center justify-between gap-3 mb-3">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="h-4 w-4 text-primary" />
-            <h2 className="font-semibold text-[15px]">Estimativa de faturamento do mês</h2>
-          </div>
-        </div>
-        <div className="grid sm:grid-cols-3 gap-3 mb-5">
-          <div className="rounded-lg border p-3">
-            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Recebido</p>
-            <p className="text-lg font-semibold text-success tabular-nums">
-              {formatBRL(estimativa.data?.received ?? 0)}
-            </p>
-          </div>
-          <div className="rounded-lg border p-3">
-            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Agendado</p>
-            <p className="text-lg font-semibold text-primary tabular-nums">
-              {formatBRL(estimativa.data?.scheduled ?? 0)}
-            </p>
-          </div>
-          <div className="rounded-lg border p-3 bg-primary/5 border-primary/30">
-            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Estimativa total</p>
-            <p className="text-lg font-semibold tabular-nums">
-              {formatBRL(estimativa.data?.total ?? 0)}
-            </p>
-          </div>
-        </div>
-
-        <h3 className="font-medium text-sm mb-3 text-muted-foreground">Fluxo de caixa do mês</h3>
-        <div className="h-56">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={cashflowMonth.data ?? []}>
-              <defs>
-                <linearGradient id="agenda-g-in" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="hsl(var(--success))" stopOpacity={0.4} />
-                  <stop offset="100%" stopColor="hsl(var(--success))" stopOpacity={0} />
-                </linearGradient>
-                <linearGradient id="agenda-g-out" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="hsl(var(--destructive))" stopOpacity={0.4} />
-                  <stop offset="100%" stopColor="hsl(var(--destructive))" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-              <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-              <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `R$${v}`} width={50} />
-              <Tooltip formatter={(v: any) => formatBRL(Number(v))} />
-              <Area type="monotone" dataKey="Entradas" stroke="hsl(var(--success))" fill="url(#agenda-g-in)" />
-              <Area type="monotone" dataKey="Saídas" stroke="hsl(var(--destructive))" fill="url(#agenda-g-out)" />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-      </Card>
-
-      {/* === SECTION 2: DESPESAS === */}
-      <Card className="p-5 shadow-soft space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <ArrowDown className="h-4 w-4 text-destructive" />
-            <h2 className="font-semibold text-[15px]">Despesas · {expensesRange.label.toLowerCase()}</h2>
-          </div>
-          <div className="flex flex-col items-center gap-2 w-full md:w-auto">
-            <PeriodFilter
-              value={expensesPeriod}
-              onChange={setExpensesPeriod}
-              months={txHistory.data?.months ?? []}
-              years={txHistory.data?.years ?? []}
-              compact
-              className="w-full max-w-xs sm:max-w-sm justify-between md:w-auto md:max-w-none"
-            />
-            <div className="grid grid-cols-2 gap-2 w-full max-w-xs sm:max-w-sm md:flex md:w-auto">
-              <Button size="sm" onClick={() => setExpenseDialogOpen(true)} className="w-full">
-                <Plus className="h-4 w-4 mr-1" /> Lançamento
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => setProviderDialogOpen(true)} className="w-full">
-                <Plus className="h-4 w-4 mr-1" /> Fornecedor
-              </Button>
+          {/* === SECTION 1: ESTIMATIVA + CASH FLOW === */}
+          <Card className="p-5 shadow-soft">
+            <div className="app-section-header bg-card -mt-5 pt-5 pb-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="h-4 w-4 text-primary" />
+                <h2 className="font-semibold text-[15px]">Estimativa de faturamento do mês</h2>
+              </div>
             </div>
-          </div>
-        </div>
-        <TransactionList rows={expensesList.data ?? []} loading={expensesList.isLoading} kind="EXPENSE" clientsMap={clientsMap} />
-      </Card>
+            <div className="grid sm:grid-cols-3 gap-3 mb-5">
+              <div className="rounded-lg border p-3">
+                <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Recebido</p>
+                <p className="text-lg font-semibold text-success tabular-nums">
+                  {formatBRL(estimativa.data?.received ?? 0)}
+                </p>
+              </div>
+              <div className="rounded-lg border p-3">
+                <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Agendado</p>
+                <p className="text-lg font-semibold text-primary tabular-nums">
+                  {formatBRL(estimativa.data?.scheduled ?? 0)}
+                </p>
+              </div>
+              <div className="rounded-lg border p-3 bg-primary/5 border-primary/30">
+                <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Estimativa total</p>
+                <p className="text-lg font-semibold tabular-nums">
+                  {formatBRL(estimativa.data?.total ?? 0)}
+                </p>
+              </div>
+            </div>
 
-      {/* === SECTION 3: RECEITAS === */}
-      <Card className="p-5 shadow-soft space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <ArrowUp className="h-4 w-4 text-success" />
-            <h2 className="font-semibold text-[15px]">Receitas · {incomeRange.label.toLowerCase()}</h2>
-          </div>
-          <div className="flex flex-col items-center gap-2 w-full md:w-auto">
-            <PeriodFilter
-              value={incomePeriod}
-              onChange={setIncomePeriod}
-              months={txHistory.data?.months ?? []}
-              years={txHistory.data?.years ?? []}
-              compact
-              className="w-full max-w-xs sm:max-w-sm justify-between md:w-auto md:max-w-none"
-            />
-            <Button size="sm" onClick={() => setIncomeDialogOpen(true)} className="w-full max-w-xs sm:max-w-sm md:w-auto">
-              <Plus className="h-4 w-4 mr-1" /> Lançamento
+            <h3 className="font-medium text-sm mb-3 text-muted-foreground">Fluxo de caixa do mês</h3>
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={cashflowMonth.data ?? []}>
+                  <defs>
+                    <linearGradient id="agenda-g-in" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="hsl(var(--success))" stopOpacity={0.4} />
+                      <stop offset="100%" stopColor="hsl(var(--success))" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="agenda-g-out" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="hsl(var(--destructive))" stopOpacity={0.4} />
+                      <stop offset="100%" stopColor="hsl(var(--destructive))" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+                  <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                  <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `R$${v}`} width={50} />
+                  <Tooltip formatter={(v: any) => formatBRL(Number(v))} />
+                  <Area type="monotone" dataKey="Entradas" stroke="hsl(var(--success))" fill="url(#agenda-g-in)" />
+                  <Area type="monotone" dataKey="Saídas" stroke="hsl(var(--destructive))" fill="url(#agenda-g-out)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </Card>
+
+          {/* === SECTION 2: DESPESAS === */}
+          <Card className="p-5 shadow-soft space-y-4">
+            <div className="app-section-header bg-card -mt-5 pt-5 pb-2 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <ArrowDown className="h-4 w-4 text-destructive" />
+                <h2 className="font-semibold text-[15px]">Despesas · {expensesRange.label.toLowerCase()}</h2>
+              </div>
+              <div className="flex flex-col items-center gap-2 w-full md:w-auto">
+                <PeriodFilter
+                  value={expensesPeriod}
+                  onChange={setExpensesPeriod}
+                  months={txHistory.data?.months ?? []}
+                  years={txHistory.data?.years ?? []}
+                  compact
+                  className="w-full max-w-xs sm:max-w-sm justify-between md:w-auto md:max-w-none"
+                />
+                <div className="grid grid-cols-2 gap-2 w-full max-w-xs sm:max-w-sm md:flex md:w-auto">
+                  <Button size="sm" onClick={() => setExpenseDialogOpen(true)} className="w-full">
+                    <Plus className="h-4 w-4 mr-1" /> Lançamento
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setProviderDialogOpen(true)} className="w-full">
+                    <Plus className="h-4 w-4 mr-1" /> Fornecedor
+                  </Button>
+                </div>
+              </div>
+            </div>
+            <TransactionList rows={expensesList.data ?? []} loading={expensesList.isLoading} kind="EXPENSE" clientsMap={clientsMap} />
+          </Card>
+
+          {/* === SECTION 3: RECEITAS === */}
+          <Card className="p-5 shadow-soft space-y-4">
+            <div className="app-section-header bg-card -mt-5 pt-5 pb-2 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <ArrowUp className="h-4 w-4 text-success" />
+                <h2 className="font-semibold text-[15px]">Receitas · {incomeRange.label.toLowerCase()}</h2>
+              </div>
+              <div className="flex flex-col items-center gap-2 w-full md:w-auto">
+                <PeriodFilter
+                  value={incomePeriod}
+                  onChange={setIncomePeriod}
+                  months={txHistory.data?.months ?? []}
+                  years={txHistory.data?.years ?? []}
+                  compact
+                  className="w-full max-w-xs sm:max-w-sm justify-between md:w-auto md:max-w-none"
+                />
+                <Button size="sm" onClick={() => setIncomeDialogOpen(true)} className="w-full max-w-xs sm:max-w-sm md:w-auto">
+                  <Plus className="h-4 w-4 mr-1" /> Lançamento
+                </Button>
+              </div>
+            </div>
+            <TransactionList rows={incomeList.data ?? []} loading={incomeList.isLoading} kind="INCOME" clientsMap={clientsMap} />
+          </Card>
+
+          <NewTransactionDialog
+            open={expenseDialogOpen}
+            onOpenChange={setExpenseDialogOpen}
+            companyId={companyId}
+            defaultType="EXPENSE"
+            onSaved={() => {
+              queryClient.invalidateQueries({ queryKey: ["expenses", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["incomes", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["cashflow-month", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["tx-history-buckets", companyId] });
+            }}
+          />
+          <NewTransactionDialog
+            open={incomeDialogOpen}
+            onOpenChange={setIncomeDialogOpen}
+            companyId={companyId}
+            defaultType="INCOME"
+            onSaved={() => {
+              queryClient.invalidateQueries({ queryKey: ["expenses", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["incomes", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["cashflow-month", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["tx-history-buckets", companyId] });
+            }}
+          />
+          <NewProviderDialog
+            open={providerDialogOpen}
+            onOpenChange={setProviderDialogOpen}
+            companyId={companyId ?? null}
+          />
+
+          <SendFeedbackDialog
+            appt={feedbackAppt}
+            open={!!feedbackAppt}
+            onOpenChange={(open) => !open && setFeedbackAppt(null)}
+          />
+
+          {/* Botão de Fechar o Mês no final da página */}
+          <div className="flex justify-center pt-4">
+            <Button
+              onClick={() => setCloseMonthOpen(true)}
+              className="w-full max-w-md py-6 text-base font-semibold shadow-soft"
+              variant="secondary"
+            >
+              Fechar o Mês
             </Button>
           </div>
-        </div>
-        <TransactionList rows={incomeList.data ?? []} loading={incomeList.isLoading} kind="INCOME" clientsMap={clientsMap} />
-      </Card>
 
-      <NewTransactionDialog
-        open={expenseDialogOpen}
-        onOpenChange={setExpenseDialogOpen}
-        companyId={companyId}
-        defaultType="EXPENSE"
-        onSaved={() => {
-          queryClient.invalidateQueries({ queryKey: ["expenses", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["incomes", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["cashflow-month", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["tx-history-buckets", companyId] });
-        }}
-      />
-      <NewTransactionDialog
-        open={incomeDialogOpen}
-        onOpenChange={setIncomeDialogOpen}
-        companyId={companyId}
-        defaultType="INCOME"
-        onSaved={() => {
-          queryClient.invalidateQueries({ queryKey: ["expenses", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["incomes", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["cashflow-month", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["tx-history-buckets", companyId] });
-        }}
-      />
-      <NewProviderDialog
-        open={providerDialogOpen}
-        onOpenChange={setProviderDialogOpen}
-        companyId={companyId ?? null}
-      />
-
-      <SendFeedbackDialog
-        appt={feedbackAppt}
-        open={!!feedbackAppt}
-        onOpenChange={(open) => !open && setFeedbackAppt(null)}
-      />
-
-      {/* Botão de Fechar o Mês no final da página */}
-      <div className="flex justify-center pt-4">
-        <Button
-          onClick={() => setCloseMonthOpen(true)}
-          className="w-full max-w-md py-6 text-base font-semibold shadow-soft"
-          variant="secondary"
-        >
-          Fechar o Mês
-        </Button>
-      </div>
-
-      <CloseMonthDialog
-        open={closeMonthOpen}
-        onOpenChange={setCloseMonthOpen}
-        companyId={companyId || null}
-        currentMonth={expensesPeriod.month ?? new Date().toISOString().slice(0, 7)}
-        onChanged={() => {
-          queryClient.invalidateQueries({ queryKey: ["expenses", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["incomes", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["cashflow-month", companyId] });
-          queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
-        }}
-      />
+          <CloseMonthDialog
+            open={closeMonthOpen}
+            onOpenChange={setCloseMonthOpen}
+            companyId={companyId || null}
+            currentMonth={expensesPeriod.month ?? new Date().toISOString().slice(0, 7)}
+            onChanged={() => {
+              queryClient.invalidateQueries({ queryKey: ["expenses", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["incomes", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["cashflow-month", companyId] });
+              queryClient.invalidateQueries({ queryKey: ["estimativa-faturamento", companyId] });
+            }}
+          />
+        </>
+      )}
     </div>
   );
 }
@@ -1466,7 +1571,7 @@ const txSchema = z.object({
   type: z.enum(["INCOME", "EXPENSE"]),
   category: z.string().trim().min(2).max(60),
   description: z.string().max(200).optional().or(z.literal("")),
-  amount: z.coerce.number().min(0.01).max(1_000_000),
+  amount: z.coerce.number<number>().min(0.01).max(1_000_000),
   payment_method: z.string().max(40).optional().or(z.literal("")),
   transaction_date: z.string().min(1),
   client_id: z.string().uuid().optional().or(z.literal("")),
@@ -1476,7 +1581,7 @@ const txSchema = z.object({
   is_personal: z.boolean().optional(),
   revenue_type: z.string().optional(),
   recurring: z.boolean().optional(),
-  recurring_months: z.coerce.number().min(1).max(36).optional(),
+  recurring_months: z.coerce.number<number>().int().min(1).max(36).optional(),
 });
 
 function NewTransactionDialog({
@@ -1539,6 +1644,7 @@ function NewTransactionDialog({
       recurring_months: 1,
     },
   });
+  const pendingWrite = useRef<{ payload: string; ids: string[] } | null>(null);
   const type = form.watch("type");
   const cats = type === "INCOME" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
 
@@ -1570,11 +1676,8 @@ function NewTransactionDialog({
     // Verificação de despesas pessoais que excedem Salário + Retiradas
     if (v.type === "EXPENSE" && v.is_personal) {
       try {
-        const { data: allTx } = await supabase
-          .from("financial_transactions")
-          .select("amount, type, transaction_date, is_personal, status")
-          .eq("company_id", companyId);
-        
+        const { data: allTx, error } = await supabase.rpc("financial_daily_totals", { p_company: companyId });
+        if (error) throw error;
         if (allTx) {
           const targetYM = v.transaction_date.slice(0, 7);
           let startYM = targetYM;
@@ -1690,34 +1793,35 @@ function NewTransactionDialog({
       : 1;
 
     try {
-      for (let i = 0; i < count; i++) {
-        const baseDate = new Date(v.transaction_date + "T00:00:00");
-        baseDate.setMonth(baseDate.getMonth() + i);
-        const transactionDate = toISODate(baseDate);
-
-        // Se for recorrência (count > 1), as parcelas futuras (i > 0) devem iniciar como pendentes (não pagas)
-        const currentStatus = i === 0 ? (v.status || "PAID") : "PENDING";
-
-        const selectedClient = (clientsQuery.data ?? []).find((c) => c.id === v.client_id);
-        const { error } = await supabase.from("financial_transactions").insert({
-          type: v.type,
-          category: v.category,
-          amount: v.amount,
-          transaction_date: transactionDate,
-          description: v.description || null,
-          payment_method: v.payment_method || null,
-          provider_id: v.provider_id || null,
-          company_id: companyId,
-          account_source: v.account_source || null,
-          status: currentStatus,
-          is_personal: v.type === "EXPENSE" ? !!v.is_personal : false,
-          revenue_type: v.type === "INCOME" ? (v.revenue_type || "receita") : null,
-          client_id: v.client_id || null,
-          ...(selectedClient?.name ? { client_name: selectedClient.name } : {}),
-        } as any);
-
-        if (error) throw error;
+      const selectedClient = (clientsQuery.data ?? []).find((c) => c.id === v.client_id);
+      const startDate = parseISO(v.transaction_date);
+      const transactions = Array.from({ length: count }, (_, index) => ({
+        type: v.type,
+        category: v.category,
+        amount: v.amount,
+        transaction_date: format(addMonths(startDate, index), "yyyy-MM-dd"),
+        description: v.description || null,
+        payment_method: v.payment_method || null,
+        provider_id: v.provider_id || null,
+        company_id: companyId,
+        account_source: v.account_source || null,
+        status: index === 0 ? (v.status || "PAID") : "PENDING",
+        is_personal: v.type === "EXPENSE" ? !!v.is_personal : false,
+        revenue_type: v.type === "INCOME" ? (v.revenue_type || "receita") : null,
+        client_id: v.client_id || null,
+        ...(selectedClient?.name ? { client_name: selectedClient.name } : {}),
+      }));
+      const payload = JSON.stringify(transactions);
+      if (pendingWrite.current?.payload !== payload) {
+        pendingWrite.current = { payload, ids: transactions.map(() => crypto.randomUUID()) };
       }
+      const ids = pendingWrite.current.ids;
+      const { error } = await supabase.from("financial_transactions").upsert(
+        transactions.map((transaction, index) => ({ ...transaction, id: ids[index] })),
+        { onConflict: "id", ignoreDuplicates: true },
+      );
+      if (!error) pendingWrite.current = null;
+      if (error) throw error;
 
       toast.success(
         v.type === "INCOME"
@@ -2202,7 +2306,7 @@ function AppointmentRow({
         <span className={`text-[11px] rounded-full px-2 py-0.5 ${statusStyle(a.status)}`}>
           {statusLabel(a.status)}
         </span>
-        {a.status === "COMPLETED" && (
+        {isAdm && a.status === "COMPLETED" && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon" className="h-8 w-8 hover:bg-muted" aria-label="Ações agendamento concluído">
@@ -2217,7 +2321,7 @@ function AppointmentRow({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        {a.status !== "COMPLETED" && a.status !== "CANCELLED" && (
+        {isAdm && a.status !== "COMPLETED" && a.status !== "CANCELLED" && (
           <div className="flex items-center gap-1.5">
             {a.status === "SCHEDULED" && (
               <Button size="sm" variant="ghost" onClick={() => onConfirm(a.id)} title="Confirmar">
@@ -2260,7 +2364,7 @@ function EditAppointment({
 }) {
   const [open, setOpen] = useState(false);
   const startDate = new Date(a.start_datetime);
-  const [date, setDate] = useState(toISODate(startDate));
+  const [date, setDate] = useState(format(startDate, "yyyy-MM-dd"));
   const [time, setTime] = useState(startDate.toTimeString().slice(0, 5));
   const [serviceId, setServiceId] = useState<string>(a.service_id);
   const [professionalId, setProfessionalId] = useState<string>(a.professional_id ?? "");
@@ -2280,23 +2384,25 @@ function EditAppointment({
       toast.error("Cliente não identificado neste agendamento.");
       return;
     }
+    const dayStart = parseISO(date);
+    if (Number.isNaN(dayStart.getTime())) {
+      toast.error("Selecione uma data válida para gerar a conta.");
+      return;
+    }
     setLoadingBill(true);
     try {
-      const startOfDay = `${date}T00:00:00.000Z`;
-      const endOfDay = `${date}T23:59:59.999Z`;
-
       const { data: dayApps, error } = await supabase
         .from("appointments")
         .select("price, services(name)")
         .eq("client_id", a.client_id)
         .eq("company_id", a.company_id)
-        .gte("start_datetime", startOfDay)
-        .lte("start_datetime", endOfDay)
+        .gte("start_datetime", dayStart.toISOString())
+        .lt("start_datetime", addDays(dayStart, 1).toISOString())
         .neq("status", "CANCELLED");
 
       if (error) throw error;
 
-      const formattedDate = new Date(`${date}T12:00:00`).toLocaleDateString("pt-BR");
+      const formattedDate = dayStart.toLocaleDateString("pt-BR");
       const clientName = a.clients?.name || "Cliente";
       let text = `Olá, ${clientName}! Segue o descritivo dos seus serviços de hoje (${formattedDate}):\n\n`;
 

@@ -13,6 +13,7 @@ export interface ProjectionContext {
     [key: string]: any;
   };
   appliedResult: {
+    trackedOrigin?: boolean;
     transactionId: string;
     clientId?: string | null;
     serviceId?: string | null;

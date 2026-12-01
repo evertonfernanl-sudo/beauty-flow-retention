@@ -40,25 +40,28 @@ export async function projectRetention(
   const expectedReturnStr = expectedReturnDate.toISOString().slice(0, 10);
 
   // 1. Verificar idempotência: evitar duplicidade de oportunidade no mesmo dia esperado e serviço
-  const { data: existing } = await sb
+  const { data: existing, error: lookupError } = await sb
     .from("return_opportunities")
     .select("id")
     .eq("client_id", clientId)
     .eq("service_id", serviceId)
     .eq("expected_return_date", expectedReturnStr)
     .limit(1);
+  if (lookupError) throw lookupError;
 
   if (existing && existing.length > 0) {
     return;
   }
 
   // 2. Inserir oportunidade de retenção
-  await sb.from("return_opportunities").insert({
+  const { error } = await sb.from("return_opportunities").upsert({
+    v3_origin_row_id: context.rowId,
     company_id: context.companyId,
     client_id: clientId,
     service_id: serviceId,
     expected_return_date: expectedReturnStr,
     estimated_value: price,
     status: "ON_TIME",
-  });
+  }, { onConflict: "v3_origin_row_id", ignoreDuplicates: true });
+  if (error) throw error;
 }

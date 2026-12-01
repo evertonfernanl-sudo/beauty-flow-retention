@@ -131,7 +131,7 @@ const SEEDS: Record<Vertical, Offering[]> = {
 
 export const createCompanyForCurrentUser = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) =>
+  .validator((input) =>
     z
       .object({
         name: z.string().trim().min(2).max(120),
@@ -142,50 +142,27 @@ export const createCompanyForCurrentUser = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { supabase, userId, claims } = context;
-    const email = (claims.email as string) ?? "";
-
-    const { data: existing } = await supabase
-      .from("profiles")
-      .select("company_id")
-      .eq("id", userId)
-      .maybeSingle();
-    if (existing?.company_id) {
-      return { companyId: existing.company_id, alreadyExisted: true };
-    }
-
+    const { userId, claims } = context;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    const { data: company, error: companyError } = await supabaseAdmin
-      .from("companies")
-      .insert({
-        name: data.name,
-        phone: toStoragePhone(data.phone ?? "") ?? null,
-        email,
-        plan: "starter",
-        vertical: data.vertical as any,
+    const { data: company, error } = await supabaseAdmin
+      .rpc("create_onboarding_company", {
+        p_user_id: userId,
+        p_name: data.name,
+        p_phone: toStoragePhone(data.phone ?? "") ?? null,
+        p_owner_name: data.ownerName,
+        p_email: typeof claims.email === "string" ? claims.email : "",
+        p_vertical: data.vertical,
       })
-      .select("id")
       .single();
-    if (companyError || !company)
-      throw new Error(companyError?.message ?? "Falha ao criar empresa");
 
-    const { error: profileError } = await supabaseAdmin
-      .from("profiles")
-      .upsert({ id: userId, company_id: company.id, name: data.ownerName, email });
-    if (profileError) throw new Error(profileError.message);
-
-    const { error: roleError } = await supabaseAdmin
-      .from("user_roles")
-      .insert({ user_id: userId, company_id: company.id, role: "owner" });
-    if (roleError) throw new Error(roleError.message);
-
-    return { companyId: company.id, alreadyExisted: false };
+    if (error || !company) throw new Error(error?.message ?? "Falha ao criar empresa");
+    return { companyId: company.company_id, alreadyExisted: company.already_existed };
   });
 
 export const setCompanyVertical = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) =>
+  .validator((input) =>
     z.object({ vertical: z.enum(["BEAUTY", "SALES", "GYM", "SERVICE", "FINANCE"]) }).parse(input),
   )
   .handler(async ({ data, context }) => {
@@ -236,7 +213,7 @@ export const seedDefaultServices = createServerFn({ method: "POST" })
 
 export const addProfessionals = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) =>
+  .validator((input) =>
     z
       .object({
         professionals: z
@@ -276,7 +253,7 @@ export const addProfessionals = createServerFn({ method: "POST" })
 
 export const updateWhatsappTemplate = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) =>
+  .validator((input) =>
     z
       .object({
         whatsapp: z.string().trim().max(40).optional().or(z.literal("")),
@@ -323,7 +300,7 @@ export const completeOnboarding = createServerFn({ method: "POST" })
 
 export const registerCardAndPayInitial = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) =>
+  .validator((input) =>
     z
       .object({
         holderName: z.string().trim().min(3, "Nome do titular inválido"),

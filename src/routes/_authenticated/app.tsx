@@ -124,7 +124,7 @@ function AppShell() {
   const columnsCount = mobilePrimary.length + (mobileMore.length > 0 ? 1 : 0);
 
   return (
-    <div className="min-h-dvh bg-background">
+    <div className="min-h-dvh bg-background app-layout">
       {/* Desktop Sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden lg:flex w-[280px] flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
         <div className="px-6 h-16 flex items-center gap-2.5 border-b border-sidebar-border">
@@ -178,7 +178,7 @@ function AppShell() {
 
       {/* Top header */}
       <header className="lg:pl-[280px] sticky top-0 z-20 border-b bg-background/80 backdrop-blur">
-        <div className="flex h-16 items-center gap-3 px-4 lg:px-8">
+        <div className="flex h-[var(--app-toolbar-height)] items-center gap-3 px-4 lg:px-8">
           {/* Mobile logo */}
           <div className="lg:hidden flex items-center gap-2 font-semibold">
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg gradient-primary text-primary-foreground">

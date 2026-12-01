@@ -1,3 +1,4 @@
+import { clientSchema, NewClientDialog } from "@/components/new-client-dialog";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
@@ -82,17 +83,6 @@ export const Route = createFileRoute("/_authenticated/app/clients")({
   component: ClientsPage,
 });
 
-const clientSchema = z.object({
-  name: z.string().trim().min(2, "Nome muito curto").max(120),
-  phone: z.string().trim().max(40).optional().or(z.literal("")),
-  phone2: z.string().trim().max(40).optional().or(z.literal("")),
-  email: z.string().trim().email("E-mail inválido").max(255).optional().or(z.literal("")),
-  birthday: z.string().optional().or(z.literal("")),
-  instagram: z.string().trim().max(60).optional().or(z.literal("")),
-  profession: z.string().trim().max(80).optional().or(z.literal("")),
-  notes: z.string().max(1000).optional().or(z.literal("")),
-});
-
 type Filter = "ALL" | "ACTIVE" | "INACTIVE" | "LOST" | "RETURN" | "BIRTHDAY" | "AT_RISK";
 
 const FILTERS: { id: Filter; label: string }[] = [
@@ -120,12 +110,14 @@ function ClientsPage() {
   const searchParams = Route.useSearch();
   
   const [search, setSearch] = useState("");
-  const [mainTab, setMainTab] = useState<"oportunidades" | "fornecedores" | "comunicacao" | "mensageria">(() => {
+  const [selectedMainTab, setMainTab] = useState<"oportunidades" | "fornecedores" | "comunicacao" | "mensageria">(() => {
     if (searchParams.tab === "comunicacao") return "comunicacao";
     if (searchParams.tab === "mensageria") return "mensageria";
     if (searchParams.tab === "fornecedores") return "fornecedores";
     return "oportunidades";
   });
+
+  const mainTab = selectedMainTab === "fornecedores" && !canManage ? "oportunidades" : selectedMainTab;
 
   // Estado e consultas para Fornecedores
   const [providerSearch, setProviderSearch] = useState("");
@@ -150,7 +142,7 @@ function ClientsPage() {
   });
 
   const providersQ = useQuery({
-    enabled: !!companyId,
+    enabled: !!companyId && canManage && mainTab === "fornecedores",
     queryKey: ["providers-list-page", companyId],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -282,18 +274,6 @@ function ClientsPage() {
       })
     );
   }, [companyId, queryClient]);
-
-  type DupMatch = {
-    id: string;
-    name: string;
-    phone: string | null;
-    confidence: number;
-    reason: string;
-  };
-  const [duplicate, setDuplicate] = useState<{
-    match: DupMatch;
-    values: z.infer<typeof clientSchema>;
-  } | null>(null);
 
   const [historyClient, setHistoryClient] = useState<any | null>(null);
 
@@ -528,73 +508,6 @@ function ClientsPage() {
     };
   }, [clientsWithOpp]);
 
-  const form = useForm<z.infer<typeof clientSchema>>({
-    resolver: zodResolver(clientSchema),
-    defaultValues: {
-      name: "",
-      phone: "",
-      phone2: "",
-      email: "",
-      birthday: "",
-      instagram: "",
-      profession: "",
-      notes: "",
-    },
-  });
-
-  async function onCreate(values: z.infer<typeof clientSchema>) {
-    if (!companyId) return;
-    // Anti-duplicação: telefone exato OU nome similar (>=70%)
-    if (values.phone || values.name) {
-      const { data: dup } = await supabase.rpc("find_duplicate_client", {
-        _company_id: companyId,
-        _name: values.name,
-        _phone: values.phone || "",
-        _threshold: 0.7,
-      });
-      const match =
-        Array.isArray(dup) && dup.length
-          ? (dup[0] as {
-              id: string;
-              name: string;
-              phone: string | null;
-              confidence: number;
-              reason: string;
-            })
-          : null;
-      if (match) {
-        setDuplicate({ match: { ...match, phone: match.phone ?? null }, values });
-        return;
-      }
-    }
-    await persistClient(values);
-  }
-
-  async function persistClient(values: z.infer<typeof clientSchema>) {
-    if (!companyId) return;
-    const { error } = await supabase.from("clients").insert({
-      company_id: companyId,
-      name: values.name,
-      phone: values.phone || null,
-      phone2: values.phone2 || null,
-      email: values.email || null,
-      birthday: values.birthday || null,
-      instagram: values.instagram || null,
-      profession: values.profession || null,
-      notes: values.notes || null,
-    });
-    if (error) {
-      if (error.code === "23505") toast.error("Já existe uma cliente com esse telefone.");
-      else toast.error(error.message);
-      return;
-    }
-    toast.success("Cliente cadastrada!");
-    form.reset();
-    setOpen(false);
-    setDuplicate(null);
-    queryClient.invalidateQueries({ queryKey: ["clients", companyId] });
-  }
-
   return (
     <div className="grid lg:grid-cols-[240px_1fr] gap-8 items-start">
       {/* Side Panel / Navigation Panel */}
@@ -623,23 +536,25 @@ function ClientsPage() {
           <span>Ações de hoje</span>
         </Button>
 
-        <Button
-          variant={mainTab === "fornecedores" ? "secondary" : "ghost"}
-          className={`justify-start gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-colors w-auto lg:w-full shrink-0 ${
-            mainTab === "fornecedores"
-              ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold"
-              : "text-muted-foreground hover:bg-muted/50"
-          }`}
-          onClick={() => {
-            setMainTab("fornecedores");
-            navigate({ search: { tab: "fornecedores" } as any });
-          }}
-        >
-          <Truck
-            className={`h-4 w-4 shrink-0 ${mainTab === "fornecedores" ? "text-primary" : ""}`}
-          />
-          <span>Fornecedores</span>
-        </Button>
+        {canManage && (
+          <Button
+            variant={mainTab === "fornecedores" ? "secondary" : "ghost"}
+            className={`justify-start gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-colors w-auto lg:w-full shrink-0 ${
+              mainTab === "fornecedores"
+                ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold"
+                : "text-muted-foreground hover:bg-muted/50"
+            }`}
+            onClick={() => {
+              setMainTab("fornecedores");
+              navigate({ search: { tab: "fornecedores" } as any });
+            }}
+          >
+            <Truck
+              className={`h-4 w-4 shrink-0 ${mainTab === "fornecedores" ? "text-primary" : ""}`}
+            />
+            <span>Fornecedores</span>
+          </Button>
+        )}
 
         <Button
           variant={mainTab === "comunicacao" ? "secondary" : "ghost"}
@@ -680,7 +595,7 @@ function ClientsPage() {
       <div className="flex-1 min-w-0">
         {mainTab === "oportunidades" && (
           <div className="space-y-6">
-            <header className="flex flex-wrap items-end justify-between gap-4">
+            <header className="app-section-header bg-background py-2 flex flex-wrap items-end justify-between gap-4">
               <div>
                 <h1 className="text-2xl font-semibold tracking-tight">Clientes & Recorrência</h1>
                 <p className="text-sm text-muted-foreground">
@@ -688,66 +603,14 @@ function ClientsPage() {
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <Dialog open={open} onOpenChange={setOpen}>
-                  <DialogTrigger asChild>
-                    <Button>
-                      <Plus className="h-4 w-4 mr-1" /> Nova cliente
-                    </Button>
-                  </DialogTrigger>
-                  <DialogContent>
-                    <DialogHeader>
-                      <DialogTitle>Nova cliente</DialogTitle>
-                    </DialogHeader>
-                    <form onSubmit={form.handleSubmit(onCreate)} className="space-y-4">
-                      <div className="space-y-2">
-                        <Label htmlFor="name">Nome *</Label>
-                        <Input id="name" {...form.register("name")} autoFocus />
-                        {form.formState.errors.name && (
-                          <p className="text-xs text-destructive">{form.formState.errors.name.message}</p>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="space-y-2">
-                          <Label htmlFor="phone">WhatsApp *</Label>
-                          <Input id="phone" placeholder="(11) 99999-9999" {...form.register("phone")} />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="phone2">Telefone 2</Label>
-                          <Input id="phone2" placeholder="(11) 99999-9999" {...form.register("phone2")} />
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="space-y-2">
-                          <Label htmlFor="birthday">Aniversário</Label>
-                          <Input id="birthday" type="date" {...form.register("birthday")} />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="instagram">Instagram</Label>
-                          <Input id="instagram" placeholder="@usuario" {...form.register("instagram")} />
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="space-y-2">
-                          <Label htmlFor="profession">Profissão</Label>
-                          <Input id="profession" {...form.register("profession")} />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="email">E-mail</Label>
-                          <Input id="email" type="email" {...form.register("email")} />
-                        </div>
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="notes">Observações</Label>
-                        <Textarea id="notes" rows={3} {...form.register("notes")} />
-                      </div>
-                      <DialogFooter>
-                        <Button type="submit" disabled={form.formState.isSubmitting}>
-                          Salvar
-                        </Button>
-                      </DialogFooter>
-                    </form>
-                  </DialogContent>
-                </Dialog>
+                <NewClientDialog
+                  companyId={companyId}
+                  open={open}
+                  onOpenChange={setOpen}
+                  onUseExisting={(id) => navigate({ to: "/app/clients/$clientId", params: { clientId: id } })}
+                >
+                  <Button><Plus className="h-4 w-4 mr-1" /> Nova cliente</Button>
+                </NewClientDialog>
 
                 <Button variant="outline" asChild>
                   <Link to="/app/agenda" search={{ newAppt: true }}>
@@ -893,7 +756,7 @@ function ClientsPage() {
                   <p className="text-sm text-muted-foreground">Ajuste a busca ou aplique outro filtro.</p>
                 </div>
               ) : (
-                <div className="overflow-x-scroll overflow-y-auto -mx-4 lg:mx-0 border-t border-b max-h-[calc(100vh-360px)]">
+                <div className="isolate overflow-x-scroll overflow-y-auto -mx-4 lg:mx-0 border-t border-b max-h-[calc(100vh-360px)]">
                   <div className="min-w-[1100px] divide-y">
 
                     {/* Header */}
@@ -1036,7 +899,7 @@ function ClientsPage() {
 
         {mainTab === "fornecedores" && (
           <div className="space-y-6">
-            <header className="flex flex-wrap items-end justify-between gap-4">
+            <header className="app-section-header bg-background py-2 flex flex-wrap items-end justify-between gap-4">
               <div>
                 <h1 className="text-2xl font-semibold tracking-tight">Fornecedores</h1>
                 <p className="text-sm text-muted-foreground">
@@ -1219,57 +1082,6 @@ function ClientsPage() {
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction onClick={onDeleteProvider} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
               Excluir
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog
-        open={!!duplicate}
-        onOpenChange={(o) => {
-          if (!o) setDuplicate(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Cliente já existe?</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-2">
-                <p>
-                  Encontramos um cadastro parecido por{" "}
-                  <strong>{duplicate?.match.reason === "phone" ? "telefone" : "nome"}</strong>
-                  {duplicate ? ` (${duplicate.match.confidence}% de confiança)` : ""}:
-                </p>
-                <div className="rounded-md border bg-muted/40 p-3 text-sm">
-                  <div className="font-medium text-foreground">{duplicate?.match.name}</div>
-                  {duplicate?.match.phone && (
-                    <div className="text-muted-foreground">{duplicate.match.phone}</div>
-                  )}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Use o cadastro existente para evitar histórico duplicado.
-                </p>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="gap-2">
-            <AlertDialogCancel onClick={() => setDuplicate(null)}>Cancelar</AlertDialogCancel>
-            <Button
-              variant="secondary"
-              onClick={() => duplicate && persistClient(duplicate.values)}
-            >
-              Criar mesmo assim
-            </Button>
-            <AlertDialogAction
-              onClick={() => {
-                if (!duplicate) return;
-                const id = duplicate.match.id;
-                setDuplicate(null);
-                setOpen(false);
-                navigate({ to: "/app/clients/$clientId", params: { clientId: id } });
-              }}
-            >
-              Usar cadastro existente
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

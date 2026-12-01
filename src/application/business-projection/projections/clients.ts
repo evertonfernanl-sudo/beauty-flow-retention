@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
+import { collectPages } from "@/lib/paginate";
 import type { ProjectionContext } from "../ProjectionContext";
 
 export async function projectClients(
@@ -10,13 +11,12 @@ export async function projectClients(
   if (!clientId) return;
 
   // 1. Carregar todos os agendamentos COMPLETED deste cliente
-  const { data: apps, error } = await sb
-    .from("appointments")
+  const apps = await collectPages((from, to) => sb.from("appointments")
     .select("price, start_datetime, service_id")
+    .eq("company_id", context.companyId)
     .eq("client_id", clientId)
-    .eq("status", "COMPLETED");
-
-  if (error || !apps) return;
+    .eq("status", "COMPLETED")
+    .order("id").range(from, to));
 
   const count = apps.length;
   const spent = apps.reduce((sum, item) => sum + Number(item.price ?? 0), 0);
@@ -49,7 +49,7 @@ export async function projectClients(
   }
 
   // 2. Atualizar o cadastro acumulado do cliente (Naturalmente Idempotente por recalcular o todo)
-  await sb
+  const { error } = await sb
     .from("clients")
     .update({
       appointments_count: count,
@@ -58,5 +58,7 @@ export async function projectClients(
       next_return: nextReturnStr,
       status: "ACTIVE",
     })
-    .eq("id", clientId);
+    .eq("id", clientId)
+    .eq("company_id", context.companyId);
+  if (error) throw error;
 }
