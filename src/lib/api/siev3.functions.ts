@@ -37,7 +37,11 @@ export const registerImportV3 = createServerFn({ method: "POST" })
         source: data.source,
         storagePath: data.storagePath,
       });
-      return { success: true, importId: imp.id, csvText: result.csvText ?? null, error: null };
+      const { data: duplicates, error: duplicateError } = await supabase.rpc("flag_v3_reimported_rows", {
+        p_import_id: imp.id,
+      });
+      if (duplicateError) console.error("[SIE V3] Falha ao sinalizar duplicidades:", duplicateError.code);
+      return { success: true, importId: imp.id, csvText: result.csvText ?? null, error: null, duplicates: duplicates ?? 0 };
     } catch (e: any) {
       console.error("Erro na execução da pipeline V3:", e);
       return { success: false, importId: null, csvText: null, error: e.message ?? String(e) };

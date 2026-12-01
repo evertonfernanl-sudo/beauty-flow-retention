@@ -3864,6 +3864,10 @@ export type Database = {
       }
     }
     Functions: {
+      flag_v3_reimported_rows: {
+        Args: { p_import_id: string }
+        Returns: number
+      }
       project_v3_behavior_and_learning: {
         Args: { p_row_id: string }
         Returns: undefined
@@ -3890,7 +3894,7 @@ export type Database = {
       }
       apply_v3_financial_row: {
         Args: { p_row_id: string; p_payload: Json }
-        Returns: { transaction_id: string; created: boolean }
+        Returns: { transaction_id?: string; created: boolean; duplicate?: boolean }
       }
       reset_company_data: {
         Args: { p_company_id: string; p_user_id: string; p_digest: string }

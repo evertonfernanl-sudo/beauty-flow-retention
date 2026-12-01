@@ -548,10 +548,17 @@ function ImportV3Page() {
     },
   });
 
+  const selectableRows = filteredRows.filter((row) =>
+    row.status !== "applied" &&
+    !(row.applied_result as { duplicate_reimport?: boolean } | null)?.duplicate_reimport,
+  );
+
   const applyMut = useMutation({
     mutationFn: async (rowId: string) => applyRowV3({ data: { rowId } }),
     onSuccess: (result) => {
-      if (result.projectionPending) {
+      if (result.duplicate) {
+        toast.info("Este lançamento já foi importado e não foi somado novamente.");
+      } else if (result.projectionPending) {
         toast.warning("Linha aplicada com projeções pendentes. Use a sincronização para tentar novamente.");
       } else {
         toast.success(result.replayed ? "Projeções operacionais sincronizadas" : "Linha aplicada");
@@ -608,16 +615,22 @@ function ImportV3Page() {
       });
       let applied = 0;
       let pending = 0;
+      let duplicates = 0;
       for (const rowId of sortedRowIds) {
         const result = await applyRowV3({ data: { rowId } });
+        if (result.duplicate) {
+          duplicates++;
+          continue;
+        }
         if (result.projectionPending) pending++;
         applied++;
       }
-      return { applied, pending };
+      return { applied, pending, duplicates };
     },
-    onSuccess: ({ applied, pending }) => {
+    onSuccess: ({ applied, pending, duplicates }) => {
+      if (duplicates) toast.info(`${duplicates} lançamentos repetidos ignorados.`);
       if (pending) toast.warning(`${applied} linhas aplicadas. ${pending} com projeções pendentes.`);
-      else toast.success(`${applied} linhas aplicadas com sucesso`);
+      else if (applied) toast.success(`${applied} linhas aplicadas com sucesso`);
       setSelectedRowIds([]);
       qc.invalidateQueries({ queryKey: ["v3-rows", selected] });
     },
@@ -675,7 +688,11 @@ function ImportV3Page() {
       if (res && "success" in res && !res.success) {
         toast.error(res.error || "Falha no pipeline V3");
       } else {
-        toast.success("Pipeline V3 executado — revisar linhas.");
+        if (res && "duplicates" in res && res.duplicates) {
+          toast.info(`${res.duplicates} lançamentos já importados foram ignorados. Revise as linhas novas.`);
+        } else {
+          toast.success("Pipeline V3 executado — revisar linhas.");
+        }
         if (res && "csvText" in res && res.csvText) {
           const blob = new Blob([res.csvText], { type: "text/csv;charset=utf-8;" });
           const url = URL.createObjectURL(blob);
@@ -987,10 +1004,10 @@ function ImportV3Page() {
                               <th className="p-2 text-left w-6 align-middle">
                                 <input 
                                   type="checkbox" 
-                                  checked={filteredRows.length > 0 && selectedRowIds.length === filteredRows.filter(r => r.status !== 'applied').length}
+                                  checked={selectableRows.length > 0 && selectableRows.every((row) => selectedRowIds.includes(row.id))}
                                   onChange={(e) => {
                                     if (e.target.checked) {
-                                      setSelectedRowIds(filteredRows.filter(r => r.status !== 'applied').map(r => r.id));
+                                      setSelectedRowIds(selectableRows.map((row) => row.id));
                                     } else {
                                       setSelectedRowIds([]);
                                     }
@@ -1130,12 +1147,13 @@ function ImportV3Page() {
                               const sugg = r.suggestions ?? {};
                               const isSkipped = r.status === "skipped";
                               const isApplied = r.status === "applied";
+                              const isReimportDuplicate = r.applied_result?.duplicate_reimport === true;
                               const isExpenseRow = sugg.type?.startsWith("EXPENSE");
                               
                               return (
                                 <tr key={r.id} className={`border-t transition-colors ${isSkipped ? "opacity-50 line-through text-muted-foreground bg-muted/20" : ""} ${isApplied ? "bg-muted/5 text-muted-foreground" : ""}`}>
                                   <td className="p-2">
-                                    {!isApplied && (
+                                    {!isApplied && !isReimportDuplicate && (
                                       <input 
                                         type="checkbox"
                                         checked={selectedRowIds.includes(r.id)}
@@ -1258,7 +1276,7 @@ function ImportV3Page() {
                                     }>
                                       {r.status === "applied" ? <CheckCircle2 className="h-3 w-3 mr-1 inline" /> : <AlertCircle className="h-3 w-3 mr-1 inline" />}
                                       {r.status === "applied" ? "Aplicado" : 
-                                       r.status === "skipped" ? "Ignorado" : 
+                                       r.status === "skipped" ? (isReimportDuplicate ? "Já importado" : "Ignorado") :
                                        r.status === "LINE_FAILED" ? "Falha" : 
                                        "Pendente"}
                                     </Badge>
@@ -1273,7 +1291,7 @@ function ImportV3Page() {
                                         Sincronizar projeções
                                       </Button>
                                     )}
-                                    {!isApplied && r.status !== "LINE_FAILED" && (
+                                    {!isApplied && !isReimportDuplicate && r.status !== "LINE_FAILED" && (
                                       <>
                                         {isSkipped ? (
                                           <Button 

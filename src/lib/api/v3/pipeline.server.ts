@@ -2372,11 +2372,15 @@ export async function runPipeline(
 // Aplicar linha → v3_financial_transactions
 // ============================================================
 
-export async function applyRow(sb: SB, args: { rowId: string }): Promise<{ ok: boolean; replayed: boolean }> {
+export async function applyRow(sb: SB, args: { rowId: string }): Promise<{ ok: boolean; replayed: boolean; duplicate?: boolean }> {
   const { data: row, error } = await sb
     .from("v3_import_rows").select("*").eq("id", args.rowId).single();
   if (error || !row) throw new Error("Linha não encontrada");
   if (row.status === "LINE_FAILED") throw new Error("Linha em falha — não pode ser aplicada");
+  if (row.status === "skipped" && (row.applied_result as { duplicate_reimport?: boolean } | null)?.duplicate_reimport) {
+    return { ok: false, replayed: false, duplicate: true };
+  }
+
   if (row.status === "applied" && (row.applied_result as { transaction_id?: string } | null)?.transaction_id) {
     return { ok: true, replayed: true };
   }
@@ -2477,6 +2481,7 @@ export async function applyRow(sb: SB, args: { rowId: string }): Promise<{ ok: b
   });
   if (txErr || !applied) throw new Error(txErr?.message ?? "Lançamento não confirmado.");
 
+  if (applied.duplicate) return { ok: false, replayed: false, duplicate: true };
   if (!applied.created) return { ok: true, replayed: true };
 
   await auditLog(sb, {
