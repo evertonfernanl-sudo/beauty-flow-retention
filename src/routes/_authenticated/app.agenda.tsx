@@ -1,6 +1,6 @@
 import { collectPages } from "@/lib/paginate";
 import { findAvailableAppointmentStart } from "@/lib/appointment-availability";
-import { addDays, addMonths, format, parseISO } from "date-fns";
+import { addDays, addMonths, format, parseISO, startOfWeek } from "date-fns";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -107,7 +107,7 @@ function toISODate(d: Date) {
   return d.toISOString().slice(0, 10);
 }
 
-function periodToRange(p: PeriodState): { from: Date; to: Date; label: string } {
+function periodToRange(p: PeriodState, weekMode: "rolling" | "calendar" = "rolling"): { from: Date; to: Date; label: string } {
   const now = new Date();
   if (p.mode === "today") {
     const base = p.date ? new Date(p.date + "T00:00:00") : new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -119,6 +119,16 @@ function periodToRange(p: PeriodState): { from: Date; to: Date; label: string } 
       from,
       to,
       label: from.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long", year: "numeric" }),
+    };
+  }
+  if (p.mode === "week" && weekMode === "calendar") {
+    const from = startOfWeek(now, { weekStartsOn: 1 });
+    const to = addDays(from, 7);
+    const lastDay = addDays(from, 6);
+    return {
+      from,
+      to,
+      label: `${format(from, "dd/MM/yyyy")} a ${format(lastDay, "dd/MM/yyyy")}`,
     };
   }
   if (p.mode === "week") {
@@ -231,7 +241,7 @@ function AgendaPage() {
     },
   });
 
-  const agendaRange = useMemo(() => periodToRange(agendaPeriod), [agendaPeriod]);
+  const agendaRange = useMemo(() => periodToRange(agendaPeriod, "calendar"), [agendaPeriod]);
   const expensesRange = useMemo(() => periodToRange(expensesPeriod), [expensesPeriod]);
   const incomeRange = useMemo(() => periodToRange(incomePeriod), [incomePeriod]);
 
