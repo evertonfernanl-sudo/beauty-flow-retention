@@ -260,7 +260,7 @@ function AgendaPage() {
       let q = supabase
         .from("appointments")
         .select(
-          "id, start_datetime, end_datetime, status, price, notes, cancellation_reason, client_id, service_id, professional_id, clients(name, phone), services(name, duration_minutes, price), professionals(name)",
+          "id, company_id, start_datetime, end_datetime, status, price, notes, cancellation_reason, client_id, service_id, professional_id, clients(name, phone), services(name, duration_minutes, price), professionals(name)",
         )
         .eq("company_id", companyId!)
         .gte("start_datetime", agendaRange.from.toISOString())
@@ -2353,7 +2353,7 @@ function EditAppointment({
 }) {
   const [open, setOpen] = useState(false);
   const startDate = new Date(a.start_datetime);
-  const [date, setDate] = useState(toISODate(startDate));
+  const [date, setDate] = useState(format(startDate, "yyyy-MM-dd"));
   const [time, setTime] = useState(startDate.toTimeString().slice(0, 5));
   const [serviceId, setServiceId] = useState<string>(a.service_id);
   const [professionalId, setProfessionalId] = useState<string>(a.professional_id ?? "");
@@ -2373,23 +2373,25 @@ function EditAppointment({
       toast.error("Cliente não identificado neste agendamento.");
       return;
     }
+    const dayStart = parseISO(date);
+    if (Number.isNaN(dayStart.getTime())) {
+      toast.error("Selecione uma data válida para gerar a conta.");
+      return;
+    }
     setLoadingBill(true);
     try {
-      const startOfDay = `${date}T00:00:00.000Z`;
-      const endOfDay = `${date}T23:59:59.999Z`;
-
       const { data: dayApps, error } = await supabase
         .from("appointments")
         .select("price, services(name)")
         .eq("client_id", a.client_id)
         .eq("company_id", a.company_id)
-        .gte("start_datetime", startOfDay)
-        .lte("start_datetime", endOfDay)
+        .gte("start_datetime", dayStart.toISOString())
+        .lt("start_datetime", addDays(dayStart, 1).toISOString())
         .neq("status", "CANCELLED");
 
       if (error) throw error;
 
-      const formattedDate = new Date(`${date}T12:00:00`).toLocaleDateString("pt-BR");
+      const formattedDate = dayStart.toLocaleDateString("pt-BR");
       const clientName = a.clients?.name || "Cliente";
       let text = `Olá, ${clientName}! Segue o descritivo dos seus serviços de hoje (${formattedDate}):\n\n`;
 
