@@ -62,6 +62,13 @@ export const requireSupabaseAuth = createMiddleware({ type: "function" }).server
       throw new Error("Unauthorized: No user ID found in token");
     }
 
+    if (data.claims.aal !== "aal2") {
+      const { data: assurance, error: assuranceError } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel(token);
+      if (assuranceError || assurance.nextLevel === "aal2") {
+        throw new Error("Confirme a autenticação em dois fatores para continuar.");
+      }
+    }
+
     return next({
       context: {
         supabase,

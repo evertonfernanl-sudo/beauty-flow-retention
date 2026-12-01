@@ -550,8 +550,12 @@ function ImportV3Page() {
 
   const applyMut = useMutation({
     mutationFn: async (rowId: string) => applyRowV3({ data: { rowId } }),
-    onSuccess: () => {
-      toast.success("Linha aplicada");
+    onSuccess: (result) => {
+      if (result.projectionPending) {
+        toast.warning("Linha aplicada com projeções pendentes. Use a sincronização para tentar novamente.");
+      } else {
+        toast.success(result.replayed ? "Projeções operacionais sincronizadas" : "Linha aplicada");
+      }
       qc.invalidateQueries({ queryKey: ["v3-rows", selected] });
     },
     onError: (e: any) => toast.error(e.message),
@@ -603,14 +607,17 @@ function ImportV3Page() {
         return (rowA?.row_index ?? 0) - (rowB?.row_index ?? 0);
       });
       let applied = 0;
+      let pending = 0;
       for (const rowId of sortedRowIds) {
-        await applyRowV3({ data: { rowId } });
+        const result = await applyRowV3({ data: { rowId } });
+        if (result.projectionPending) pending++;
         applied++;
       }
-      return applied;
+      return { applied, pending };
     },
-    onSuccess: (count) => {
-      toast.success(`${count} linhas aplicadas com sucesso`);
+    onSuccess: ({ applied, pending }) => {
+      if (pending) toast.warning(`${applied} linhas aplicadas. ${pending} com projeções pendentes.`);
+      else toast.success(`${applied} linhas aplicadas com sucesso`);
       setSelectedRowIds([]);
       qc.invalidateQueries({ queryKey: ["v3-rows", selected] });
     },
@@ -1258,6 +1265,14 @@ function ImportV3Page() {
                                     {r.possible_duplicate && <Badge variant="destructive" className="ml-1">DUP</Badge>}
                                   </td>
                                   <td className="p-2 flex gap-1 justify-end">
+                                    {isApplied && (
+                                      <Button size="sm" variant="outline" className="h-7"
+                                        onClick={() => applyMut.mutate(r.id)}
+                                        disabled={applyMut.isPending}
+                                      >
+                                        Sincronizar projeções
+                                      </Button>
+                                    )}
                                     {!isApplied && r.status !== "LINE_FAILED" && (
                                       <>
                                         {isSkipped ? (

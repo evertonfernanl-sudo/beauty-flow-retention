@@ -45,7 +45,7 @@ function Contato() {
     const formData = new FormData(e.currentTarget);
     const parsed = schema.safeParse(Object.fromEntries(formData));
     if (!parsed.success) {
-      toast.error(parsed.error.errors[0]?.message ?? "Verifique os campos");
+      toast.error(parsed.error.issues[0]?.message ?? "Verifique os campos");
       return;
     }
     setLoading(true);

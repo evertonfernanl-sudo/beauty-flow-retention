@@ -31,7 +31,7 @@ export const passwordSchema = z
   });
 
 export const moneySchema = z
-  .number({ invalid_type_error: "Valor inválido" })
+  .number({ error: "Valor inválido" })
   .nonnegative({ message: "Valor não pode ser negativo" })
   .max(9_999_999);
 

@@ -27,7 +27,7 @@ Regras:
 
 export const parseImportText = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) => z.object({ text: z.string().trim().min(3).max(50_000) }).parse(input))
+  .validator((input) => z.object({ text: z.string().trim().min(3).max(50_000) }).parse(input))
   .handler(async ({ data }) => {
     const apiKey = process.env.LOVABLE_API_KEY;
     if (!apiKey) throw new Error("AI indisponível: LOVABLE_API_KEY ausente.");
@@ -82,7 +82,7 @@ export const parseImportText = createServerFn({ method: "POST" })
 
 export const commitImportClients = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) => z.object({ clients: z.array(ClientRow).min(1).max(500) }).parse(input))
+  .validator((input) => z.object({ clients: z.array(ClientRow).min(1).max(500) }).parse(input))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     const { data: profile } = await supabase
@@ -112,7 +112,7 @@ export const commitImportClients = createServerFn({ method: "POST" })
 // Worker (jobs-tick) processes it with service_role.
 export const enqueueImportClients = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) =>
+  .validator((input) =>
     z.object({ clients: z.array(ClientRow).min(1).max(2000) }).parse(input),
   )
   .handler(async ({ data, context }) => {

@@ -20,7 +20,7 @@ export async function projectAppointments(
   const endOfDay = `${dateStr}T23:59:59.999Z`;
 
   // 1. Verificar idempotência: buscar se já existe agendamento equivalente
-  const { data: existing } = await sb
+  const { data: existing, error: lookupError } = await sb
     .from("appointments")
     .select("id, status")
     .eq("company_id", context.companyId)
@@ -29,6 +29,7 @@ export async function projectAppointments(
     .gte("start_datetime", startOfDay)
     .lte("start_datetime", endOfDay)
     .limit(1);
+  if (lookupError) throw lookupError;
 
   let serviceId = context.appliedResult.serviceId;
   if (!serviceId) {
@@ -50,7 +51,7 @@ export async function projectAppointments(
     const app = existing[0];
     if (app.status !== "COMPLETED") {
       // Atualiza para garantir compatibilidade funcional e status operacional correto
-      await sb
+      const { error } = await sb
         .from("appointments")
         .update({
           status: "COMPLETED",
@@ -60,6 +61,7 @@ export async function projectAppointments(
           service_id: serviceId || undefined,
         })
         .eq("id", app.id);
+      if (error) throw error;
     }
     return;
   }
@@ -78,13 +80,15 @@ export async function projectAppointments(
       })
       .select("id")
       .single();
-    if (!svcErr && newSvc) {
+    if (svcErr) throw svcErr;
+    if (newSvc) {
       serviceId = newSvc.id;
     }
   }
 
   // 2. Inserir agendamento com status operacional COMPLETED
-  await sb.from("appointments").insert({
+  const { error } = await sb.from("appointments").upsert({
+    v3_origin_row_id: context.rowId,
     company_id: context.companyId,
     client_id: clientId,
     service_id: serviceId,
@@ -95,5 +99,6 @@ export async function projectAppointments(
     source: "ADMIN",
     completed_at: startDatetime,
     notes,
-  });
+  }, { onConflict: "v3_origin_row_id", ignoreDuplicates: true });
+  if (error) throw error;
 }

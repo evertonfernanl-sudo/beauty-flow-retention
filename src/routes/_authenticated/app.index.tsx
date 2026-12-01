@@ -1,3 +1,4 @@
+import { collectPages } from "@/lib/paginate";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -105,23 +106,9 @@ function VisaoGeral() {
     enabled: !!companyId,
     queryKey: ["months-with-transactions", companyId],
     queryFn: async () => {
-      const { data, error } = await supabase
-          .from("financial_transactions")
-          .select("transaction_date")
-          .eq("company_id", companyId!)
-          .order("transaction_date", { ascending: false });
-
+      const { data, error } = await supabase.rpc("company_history_months", { p_company: companyId! });
       if (error) throw error;
-
-      const uniqueMonths = new Set<string>();
-      const currentYM = new Date().toISOString().slice(0, 7);
-      uniqueMonths.add(currentYM);
-
-      for (const row of data || []) {
-        if (row.transaction_date) {
-          uniqueMonths.add(row.transaction_date.slice(0, 7)); // e.g. "2026-03"
-        }
-      }
+      const uniqueMonths = new Set([new Date().toISOString().slice(0, 7), ...(data?.financial ?? [])]);
 
       const sortedMonths = Array.from(uniqueMonths).sort((a, b) => b.localeCompare(a));
 
@@ -200,18 +187,16 @@ function VisaoGeral() {
       const now = new Date();
       const start6mo = new Date(now.getFullYear(), now.getMonth() - 5, 1);
 
-      const [tx, appts, clientsAll, returnsLate, services] = await Promise.all([
-        supabase
-          .from("financial_transactions")
-          .select("type, amount, transaction_date, is_personal, status")
-          .eq("company_id", companyId!),
-        supabase
-          .from("appointments")
+      const [tx, appointmentRows, clientsAll, returnsLate, services] = await Promise.all([
+        supabase.rpc("financial_daily_totals", { p_company: companyId! }),
+        collectPages((from, to) => supabase.from("appointments")
           .select("id, price, status, start_datetime, service_id")
           .eq("company_id", companyId!)
           .gte("start_datetime", range.prevStart.toISOString())
-          .lte("start_datetime", range.end.toISOString()),
-        supabase.from("clients").select("id, status").eq("company_id", companyId!),
+          .lte("start_datetime", range.end.toISOString())
+          .order("id").range(from, to)),
+        supabase.from("clients").select("id", { count: "exact", head: true })
+          .eq("company_id", companyId!).eq("status", "ACTIVE"),
         supabase
           .from("recovery_opportunities")
           .select("id", { count: "exact", head: true })
@@ -225,6 +210,8 @@ function VisaoGeral() {
           .limit(5),
       ]);
 
+      if (tx.error) throw tx.error;
+      if (clientsAll.error) throw clientsAll.error;
       const txList = tx.data ?? [];
       const startKey = range.start.toISOString().slice(0, 10);
       const endKey = range.end.toISOString().slice(0, 10);
@@ -429,7 +416,7 @@ function VisaoGeral() {
       const prevRetiradasEfetuadasVal = prevFlow ? prevFlow.retiradasEfetuadas : 0;
 
       // Appointments — period vs prev
-      const apptsAll = appts.data ?? [];
+      const apptsAll = appointmentRows;
       const inPeriod = apptsAll.filter((a) => {
         const d = new Date(a.start_datetime);
         return d >= range.start && d <= range.end;
@@ -456,7 +443,7 @@ function VisaoGeral() {
       const despesaEstimada = expenseCompany + despesasPendentes;
 
       // Active clients
-      const activeClients = (clientsAll.data ?? []).filter((c) => c.status === "ACTIVE").length;
+      const activeClients = clientsAll.count ?? 0;
 
       // 6-month revenue series
       const months: { label: string; receita: number }[] = [];

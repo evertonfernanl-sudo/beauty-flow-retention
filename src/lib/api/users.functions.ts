@@ -4,7 +4,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 export const createProfessionalUser = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) =>
+  .validator((input) =>
     z
       .object({
         name: z.string().trim().min(2, "Nome deve ter pelo menos 2 caracteres").max(120),
@@ -82,7 +82,7 @@ export const createProfessionalUser = createServerFn({ method: "POST" })
 
 export const deleteCompanyMember = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) =>
+  .validator((input) =>
     z
       .object({
         targetUserId: z.string().uuid(),
@@ -166,7 +166,7 @@ export const deleteCompanyMember = createServerFn({ method: "POST" })
 
 export const updateUserPermissions = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) =>
+  .validator((input) =>
     z
       .object({
         targetUserId: z.string().uuid(),
@@ -314,7 +314,7 @@ export const listPlatformUsers = createServerFn({ method: "GET" })
 
 export const resetPlatformUserPassword = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) =>
+  .validator((input) =>
     z
       .object({
         targetUserId: z.string().uuid(),

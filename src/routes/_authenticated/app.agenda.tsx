@@ -1,5 +1,7 @@
+import { collectPages } from "@/lib/paginate";
+import { addMonths, format, parseISO } from "date-fns";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useCurrentProfile } from "@/lib/hooks/use-current-profile";
@@ -86,7 +88,7 @@ const schema = z.object({
   professional_id: z.string().uuid("Selecione o profissional").optional().nullable(),
   date: z.string().min(1, "Data obrigatória"),
   time: z.string().min(1, "Hora obrigatória"),
-  price: z.coerce.number().min(0).optional(),
+  price: z.coerce.number<number>().min(0).optional(),
   notes: z.string().max(500).optional().or(z.literal("")),
 });
 
@@ -211,13 +213,9 @@ function AgendaPage() {
     enabled: !!companyId,
     queryKey: ["appt-history-buckets", companyId],
     queryFn: async () => {
-      const { data } = await supabase
-        .from("appointments")
-        .select("start_datetime")
-        .eq("company_id", companyId!)
-        .order("start_datetime", { ascending: false })
-        .limit(2000);
-      return extractBuckets((data ?? []).map((r: any) => r.start_datetime?.slice(0, 10)));
+      const { data, error } = await supabase.rpc("company_history_months", { p_company: companyId! });
+      if (error) throw error;
+      return extractBuckets(data?.appointments ?? []);
     },
   });
 
@@ -226,12 +224,9 @@ function AgendaPage() {
     enabled: !!companyId,
     queryKey: ["tx-history-buckets", companyId],
     queryFn: async () => {
-      const { data } = await supabase
-        .from("financial_transactions")
-        .select("transaction_date")
-        .eq("company_id", companyId!)
-        .order("transaction_date", { ascending: false });
-      return extractBuckets((data ?? []).map((r: any) => r.transaction_date));
+      const { data, error } = await supabase.rpc("company_history_months", { p_company: companyId! });
+      if (error) throw error;
+      return extractBuckets(data?.financial ?? []);
     },
   });
 
@@ -264,9 +259,7 @@ function AgendaPage() {
       if (shouldRestrictAgenda && myProfessional) {
         q = q.eq("professional_id", myProfessional.id);
       }
-      const { data, error } = await q;
-      if (error) throw error;
-      return data;
+      return collectPages((from, to) => q.order("id").range(from, to));
     },
   });
 
@@ -278,24 +271,22 @@ function AgendaPage() {
       const now = new Date();
       const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
       const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-      const [txRes, apptRes] = await Promise.all([
-        supabase
-          .from("financial_transactions")
-          .select("amount, type, transaction_date")
-          .eq("company_id", companyId!)
-          .eq("type", "INCOME")
-          .gte("transaction_date", toISODate(monthStart))
-          .lt("transaction_date", toISODate(monthEnd)),
-        supabase
-          .from("appointments")
-          .select("price, status, start_datetime")
+      const [txRes, appointments] = await Promise.all([
+        supabase.rpc("financial_daily_totals", {
+          p_company: companyId!, p_from: toISODate(monthStart), p_to: toISODate(monthEnd),
+        }),
+        collectPages((from, to) => supabase.from("appointments")
+          .select("price")
           .eq("company_id", companyId!)
           .in("status", ["SCHEDULED", "CONFIRMED"])
           .gte("start_datetime", monthStart.toISOString())
-          .lt("start_datetime", monthEnd.toISOString()),
+          .lt("start_datetime", monthEnd.toISOString())
+          .order("id").range(from, to)),
       ]);
-      const received = (txRes.data ?? []).reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0);
-      const scheduled = (apptRes.data ?? []).reduce((s: number, r: any) => s + Number(r.price ?? 0), 0);
+      if (txRes.error) throw txRes.error;
+      const received = (txRes.data ?? []).reduce((total, row) =>
+        total + (row.type === "INCOME" ? Number(row.amount) : 0), 0);
+      const scheduled = appointments.reduce((total, row) => total + Number(row.price ?? 0), 0);
       return { received, scheduled, total: received + scheduled, monthStart, monthEnd };
     },
   });
@@ -308,12 +299,10 @@ function AgendaPage() {
       const now = new Date();
       const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
       const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-      const { data } = await supabase
-        .from("financial_transactions")
-        .select("amount, type, transaction_date")
-        .eq("company_id", companyId!)
-        .gte("transaction_date", toISODate(monthStart))
-        .lt("transaction_date", toISODate(monthEnd));
+      const { data, error } = await supabase.rpc("financial_daily_totals", {
+        p_company: companyId!, p_from: toISODate(monthStart), p_to: toISODate(monthEnd),
+      });
+      if (error) throw error;
       const map = new Map<string, { date: string; Entradas: number; Saídas: number }>();
       const cur = new Date(monthStart);
       while (cur < monthEnd) {
@@ -339,7 +328,7 @@ function AgendaPage() {
     enabled: !!companyId,
     queryKey: ["expenses", companyId, expensesRange.from.toISOString(), expensesRange.to.toISOString()],
     queryFn: async () => {
-      const { data, error } = await supabase
+      return collectPages((from, to) => supabase
         .from("financial_transactions")
         .select(`
           *,
@@ -365,9 +354,7 @@ function AgendaPage() {
         .lt("transaction_date", toISODate(expensesRange.to))
         .order("transaction_date", { ascending: false })
         .order("created_at", { ascending: true })
-        .limit(500);
-      if (error) throw error;
-      return data ?? [];
+        .order("id").range(from, to));
     },
   });
 
@@ -375,7 +362,7 @@ function AgendaPage() {
     enabled: !!companyId,
     queryKey: ["incomes", companyId, incomeRange.from.toISOString(), incomeRange.to.toISOString()],
     queryFn: async () => {
-      const { data, error } = await supabase
+      return collectPages((from, to) => supabase
         .from("financial_transactions")
         .select(`
           *,
@@ -401,9 +388,7 @@ function AgendaPage() {
         .lt("transaction_date", toISODate(incomeRange.to))
         .order("transaction_date", { ascending: false })
         .order("created_at", { ascending: true })
-        .limit(500);
-      if (error) throw error;
-      return data ?? [];
+        .order("id").range(from, to));
     },
   });
 
@@ -1466,7 +1451,7 @@ const txSchema = z.object({
   type: z.enum(["INCOME", "EXPENSE"]),
   category: z.string().trim().min(2).max(60),
   description: z.string().max(200).optional().or(z.literal("")),
-  amount: z.coerce.number().min(0.01).max(1_000_000),
+  amount: z.coerce.number<number>().min(0.01).max(1_000_000),
   payment_method: z.string().max(40).optional().or(z.literal("")),
   transaction_date: z.string().min(1),
   client_id: z.string().uuid().optional().or(z.literal("")),
@@ -1476,7 +1461,7 @@ const txSchema = z.object({
   is_personal: z.boolean().optional(),
   revenue_type: z.string().optional(),
   recurring: z.boolean().optional(),
-  recurring_months: z.coerce.number().min(1).max(36).optional(),
+  recurring_months: z.coerce.number<number>().int().min(1).max(36).optional(),
 });
 
 function NewTransactionDialog({
@@ -1539,6 +1524,7 @@ function NewTransactionDialog({
       recurring_months: 1,
     },
   });
+  const pendingWrite = useRef<{ payload: string; ids: string[] } | null>(null);
   const type = form.watch("type");
   const cats = type === "INCOME" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
 
@@ -1570,11 +1556,8 @@ function NewTransactionDialog({
     // Verificação de despesas pessoais que excedem Salário + Retiradas
     if (v.type === "EXPENSE" && v.is_personal) {
       try {
-        const { data: allTx } = await supabase
-          .from("financial_transactions")
-          .select("amount, type, transaction_date, is_personal, status")
-          .eq("company_id", companyId);
-        
+        const { data: allTx, error } = await supabase.rpc("financial_daily_totals", { p_company: companyId });
+        if (error) throw error;
         if (allTx) {
           const targetYM = v.transaction_date.slice(0, 7);
           let startYM = targetYM;
@@ -1690,34 +1673,35 @@ function NewTransactionDialog({
       : 1;
 
     try {
-      for (let i = 0; i < count; i++) {
-        const baseDate = new Date(v.transaction_date + "T00:00:00");
-        baseDate.setMonth(baseDate.getMonth() + i);
-        const transactionDate = toISODate(baseDate);
-
-        // Se for recorrência (count > 1), as parcelas futuras (i > 0) devem iniciar como pendentes (não pagas)
-        const currentStatus = i === 0 ? (v.status || "PAID") : "PENDING";
-
-        const selectedClient = (clientsQuery.data ?? []).find((c) => c.id === v.client_id);
-        const { error } = await supabase.from("financial_transactions").insert({
-          type: v.type,
-          category: v.category,
-          amount: v.amount,
-          transaction_date: transactionDate,
-          description: v.description || null,
-          payment_method: v.payment_method || null,
-          provider_id: v.provider_id || null,
-          company_id: companyId,
-          account_source: v.account_source || null,
-          status: currentStatus,
-          is_personal: v.type === "EXPENSE" ? !!v.is_personal : false,
-          revenue_type: v.type === "INCOME" ? (v.revenue_type || "receita") : null,
-          client_id: v.client_id || null,
-          ...(selectedClient?.name ? { client_name: selectedClient.name } : {}),
-        } as any);
-
-        if (error) throw error;
+      const selectedClient = (clientsQuery.data ?? []).find((c) => c.id === v.client_id);
+      const startDate = parseISO(v.transaction_date);
+      const transactions = Array.from({ length: count }, (_, index) => ({
+        type: v.type,
+        category: v.category,
+        amount: v.amount,
+        transaction_date: format(addMonths(startDate, index), "yyyy-MM-dd"),
+        description: v.description || null,
+        payment_method: v.payment_method || null,
+        provider_id: v.provider_id || null,
+        company_id: companyId,
+        account_source: v.account_source || null,
+        status: index === 0 ? (v.status || "PAID") : "PENDING",
+        is_personal: v.type === "EXPENSE" ? !!v.is_personal : false,
+        revenue_type: v.type === "INCOME" ? (v.revenue_type || "receita") : null,
+        client_id: v.client_id || null,
+        ...(selectedClient?.name ? { client_name: selectedClient.name } : {}),
+      }));
+      const payload = JSON.stringify(transactions);
+      if (pendingWrite.current?.payload !== payload) {
+        pendingWrite.current = { payload, ids: transactions.map(() => crypto.randomUUID()) };
       }
+      const ids = pendingWrite.current.ids;
+      const { error } = await supabase.from("financial_transactions").upsert(
+        transactions.map((transaction, index) => ({ ...transaction, id: ids[index] })),
+        { onConflict: "id", ignoreDuplicates: true },
+      );
+      if (!error) pendingWrite.current = null;
+      if (error) throw error;
 
       toast.success(
         v.type === "INCOME"

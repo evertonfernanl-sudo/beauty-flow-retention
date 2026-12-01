@@ -11,7 +11,7 @@ const RegisterInput = z.object({
 
 export const registerImport = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((i) => RegisterInput.parse(i))
+  .validator((i) => RegisterInput.parse(i))
   .handler(async ({ data, context }) => {
     let importId: string | null = null;
     try {
@@ -108,7 +108,7 @@ export const registerImport = createServerFn({ method: "POST" })
 
 export const applyImportRow = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((i) =>
+  .validator((i) =>
     z.object({ rowId: z.string().uuid(), createAppointment: z.boolean().default(true) }).parse(i),
   )
   .handler(async ({ data, context }) => {
@@ -144,7 +144,7 @@ export const applyImportRow = createServerFn({ method: "POST" })
 
 export const applyImportBatch = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((i) =>
+  .validator((i) =>
     z
       .object({
         importId: z.string().uuid().optional(),
@@ -203,7 +203,7 @@ export const applyImportBatch = createServerFn({ method: "POST" })
 
 export const convertPdfToCsv = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((i) =>
+  .validator((i) =>
     z
       .object({
         base64: z.string(),

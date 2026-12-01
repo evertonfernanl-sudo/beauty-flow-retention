@@ -33,31 +33,45 @@ const MAX_PER_TICK = 20;
 export async function runWorker(
   admin: Admin,
 ): Promise<Array<{ id: string; type: string; ok: boolean; error?: string }>> {
+  const { error: recoveryError } = await admin.rpc("recover_expired_jobs");
+  if (recoveryError) throw new Error(recoveryError.message);
+
   const processed: Array<{ id: string; type: string; ok: boolean; error?: string }> = [];
 
   for (let i = 0; i < MAX_PER_TICK; i++) {
     const { data: job, error: claimErr } = await admin.rpc("claim_next_job");
     if (claimErr) throw new Error(claimErr.message);
-    if (!job) break;
+    if (!job?.id) break;
     const j = job as {
       id: string;
       type: string;
+      attempts: number;
       payload: Record<string, unknown> | null;
       company_id: string | null;
     };
+    let result: Record<string, unknown> | null;
     try {
-      const result = await dispatch(j, admin);
-      await admin.rpc("finish_job", {
-        _id: j.id,
-        _ok: true,
-        _result: (result ?? {}) as never,
-      });
-      processed.push({ id: j.id, type: j.type, ok: true });
+      result = await dispatch(j, admin);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      await admin.rpc("finish_job", { _id: j.id, _ok: false, _error: msg });
+      const { data: finished, error } = await admin.rpc("finish_claimed_job", {
+        p_id: j.id, p_attempt: j.attempts, p_ok: false, p_error: msg,
+      });
+      if (!error && !finished) continue;
+      if (error) throw new Error(`Falha ao finalizar job ${j.id}: ${error.message}`);
       processed.push({ id: j.id, type: j.type, ok: false, error: msg });
+      continue;
     }
+
+    const { data: finished, error } = await admin.rpc("finish_claimed_job", {
+      p_id: j.id,
+      p_attempt: j.attempts,
+      p_ok: true,
+      p_result: result ?? {},
+    });
+    if (!error && !finished) continue;
+    if (error) throw new Error(`Falha ao finalizar job ${j.id}: ${error.message}`);
+    processed.push({ id: j.id, type: j.type, ok: true });
   }
   return processed;
 }
@@ -86,6 +100,46 @@ async function dispatch(
       const { error } = await admin.rpc("refresh_return_opportunities");
       if (error) throw new Error(error.message);
       return { refreshed: true };
+    }
+
+    case "cancel.cleanup":
+    case "reset.cleanup": {
+      if (!job.company_id) throw new Error("Empresa ausente na tarefa de limpeza.");
+      const { paths = [], users = [], actor } = (job.payload ?? {}) as {
+        paths?: string[]; users?: string[]; actor?: string;
+      };
+      const prefix = `${job.company_id}/`;
+      for (let start = 0; start < paths.length; start += 100) {
+        const batch = paths.slice(start, start + 100).filter((path) => path.startsWith(prefix));
+        if (!batch.length) continue;
+        const { error } = await admin.storage.from("imports").remove(batch);
+        if (error) throw new Error(error.message);
+      }
+      for (const id of users) {
+        if (id === actor) continue;
+        const { data: profile, error: lookupError } = await admin.from("profiles")
+          .select("company_id").eq("id", id).maybeSingle();
+        if (lookupError) throw new Error(lookupError.message);
+        if (profile?.company_id !== job.company_id) continue;
+        const { data: otherMemberships, error: membershipError } = await admin.from("user_roles")
+          .select("company_id").eq("user_id", id).neq("company_id", job.company_id).limit(1);
+        if (membershipError) throw new Error(membershipError.message);
+        if (otherMemberships?.length) {
+          const { error: roleError } = await admin.from("user_roles").delete()
+            .eq("user_id", id).eq("company_id", job.company_id);
+          if (roleError) throw new Error(roleError.message);
+          const { error: unlinkError } = await admin.from("profiles")
+            .update({ company_id: otherMemberships[0].company_id })
+            .eq("id", id).eq("company_id", job.company_id);
+          if (unlinkError) throw new Error(unlinkError.message);
+          continue;
+        }
+        const { error } = await admin.auth.admin.deleteUser(id);
+        if (error && error.code !== "user_not_found" && error.status !== 404) {
+          throw new Error(error.message);
+        }
+      }
+      return { cleaned: true };
     }
 
     case "import.commit":
@@ -168,25 +222,28 @@ async function runImportCommit(
 
 async function runCampaignRecord(
   admin: Admin,
-  job: { payload: Record<string, unknown> | null; company_id: string | null },
+  job: { id: string; payload: Record<string, unknown> | null; company_id: string | null },
 ) {
   const p = (job.payload ?? {}) as {
     name: string;
     segment: string;
     template_id: string | null;
     message_body: string;
-    sent_count: number;
+    sent_count?: number;
+    open_attempt_count?: number;
   };
   if (!job.company_id) throw new Error("campaign.record: missing company_id");
-  const { error } = await admin.from("campaigns").insert({
+  const { error } = await admin.from("campaigns").upsert({
+    origin_job_id: job.id,
     company_id: job.company_id,
     name: p.name,
     segment: p.segment,
     template_id: p.template_id ?? null,
     message_body: p.message_body,
-    sent_count: p.sent_count ?? 0,
+    sent_count: 0,
+    open_attempt_count: p.open_attempt_count ?? p.sent_count ?? 0,
     last_sent_at: new Date().toISOString(),
-  });
+  }, { onConflict: "origin_job_id", ignoreDuplicates: true });
   if (error) throw new Error(error.message);
   return { ok: true };
 }
@@ -2179,7 +2236,8 @@ export async function runImportParse(
       if (finalStatus === "matched") matched++;
       else if (finalStatus === "review") review++;
 
-      if (autoApply && amount != null) {
+      let autoApplyError: string | undefined;
+      if (autoApply && amount != null && !headerMappingFailed) {
         let isExpenseLocal = true;
         let category = "Despesa Empresa";
         if (specialCat === "JUROS" || specialCat === "RESGATE") {
@@ -2208,9 +2266,21 @@ export async function runImportParse(
           const { data: newProvider } = await admin.from("providers").insert({ company_id: job.company_id, name: bankName }).select("id").single();
           if (newProvider) providerId = newProvider.id;
         }
-        const { data: tx } = await admin
+        const { data: previous, error: previousError } = await admin.from("import_rows")
+          .select("transaction_id")
+          .eq("company_id", job.company_id)
+          .eq("import_id", import_id)
+          .eq("row_index", i)
+          .not("transaction_id", "is", null)
+          .limit(1)
+          .maybeSingle();
+        if (previousError) throw new Error(previousError.message);
+
+        const { error: txError } = previous ? { error: null } : await admin
           .from("financial_transactions")
-          .insert({
+          .upsert({
+            legacy_origin_import_id: import_id,
+            legacy_origin_row_index: i,
             company_id: job.company_id,
             type: isExpenseLocal ? "EXPENSE" : "INCOME",
             category,
@@ -2219,12 +2289,19 @@ export async function runImportParse(
             transaction_date: occurred ?? new Date().toISOString().slice(0, 10),
             payment_method: paymentMethod ?? null,
             provider_id: providerId,
-          })
-          .select("id")
-          .single();
+          }, { onConflict: "legacy_origin_import_id,legacy_origin_row_index", ignoreDuplicates: true });
+        const { data: tx, error: lookupError } = previous
+          ? { data: { id: previous.transaction_id }, error: null }
+          : await admin.from("financial_transactions").select("id")
+              .eq("company_id", job.company_id)
+              .eq("legacy_origin_import_id", import_id)
+              .eq("legacy_origin_row_index", i)
+              .maybeSingle();
         if (tx) {
           autoApplyTxId = tx.id;
           autoAppliedCount++;
+        } else {
+          autoApplyError = txError?.message ?? lookupError?.message ?? "Lançamento não confirmado pelo banco.";
         }
       }
 
@@ -2239,7 +2316,12 @@ export async function runImportParse(
       let notesToSave = headerMappingFailed
         ? "Falha no mapeamento: cabeçalhos obrigatórios (Data, Valor, Descrição) não identificados."
         : (specialCat === "INTERNA" ? "Movimentação interna automática" : specialCat === "TARIFA" ? "Tarifa bancária automática" : specialCat === "JUROS" ? "Juros bancários automáticos" : specialCat === "APLICACAO" ? "Aplicação automática detectada" : specialCat === "RESGATE" ? "Resgate automático de investimento" : isDuplicate ? "Possível duplicidade: já existe um lançamento com o mesmo valor e data." : isExpense ? "Despesa automática detectada" : offeringLabel ? `Sugestão: ${offeringLabel}` : null);
-      let finalStatusToSave = headerMappingFailed ? "failed" : finalStatus;
+      const finalStatusToSave = headerMappingFailed || (autoApply && !autoApplyTxId)
+        ? "failed"
+        : finalStatus;
+      if (autoApply && !autoApplyTxId && !headerMappingFailed) {
+        notesToSave = `Falha ao aplicar lançamento: ${autoApplyError ?? "Valor não identificado."}`;
+      }
 
       let guardViolationDetected = false;
 
@@ -2321,6 +2403,8 @@ export async function runImportParse(
         await admin.from("import_errors").insert({ import_id, company_id: job.company_id, code: "row_insert", message: rowErr.message });
         continue;
       }
+
+      if (autoApply && !autoApplyTxId && !headerMappingFailed) failed++;
 
       if (autoApplyTxId && insertedRow) {
         await admin.from("import_matches").insert({

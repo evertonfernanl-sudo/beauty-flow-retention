@@ -1,5 +1,5 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -435,7 +435,7 @@ function CampaignsPanel() {
           segment,
           template_id: templateId || null,
           message_body: body,
-          sent_count: sent,
+          open_attempt_count: sent,
         },
       });
     },
@@ -457,17 +457,17 @@ function CampaignsPanel() {
       toast.error("Escreva ou selecione uma mensagem");
       return;
     }
-    let opened = 0;
+    let attempts = 0;
     for (const c of clients) {
       const phone = toStoragePhone(c.phone ?? "");
       if (!phone) continue;
       const msg = body.replaceAll("{{nome}}", c.name || "");
       const url = `https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(msg)}`;
       window.open(url, "_blank", "noopener");
-      opened++;
+      attempts++;
     }
-    if (opened > 0) record.mutate(opened);
-    toast.success(`${opened} conversas abertas`);
+    if (attempts > 0) record.mutate(attempts);
+    toast.success(`${attempts} tentativas de abrir conversas`);
   }
 
   if (!feature.loading && !feature.enabled) {
@@ -482,10 +482,7 @@ function CampaignsPanel() {
     );
   }
 
-  const preview = useMemo(() => {
-    if (!clients[0]) return body;
-    return body.replaceAll("{{nome}}", clients[0].name || "Cliente");
-  }, [body, clients]);
+  const preview = clients[0] ? body.replaceAll("{{nome}}", clients[0].name || "Cliente") : body;
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -587,7 +584,7 @@ function CampaignsHistory({ companyId }: { companyId?: string }) {
     queryFn: async () => {
       const { data } = await supabase
         .from("campaigns")
-        .select("id,name,segment,sent_count,last_sent_at")
+        .select("id,name,segment,open_attempt_count,last_sent_at")
         .eq("company_id", companyId!)
         .order("last_sent_at", { ascending: false })
         .limit(10);
@@ -612,7 +609,7 @@ function CampaignsHistory({ companyId }: { companyId?: string }) {
               </p>
             </div>
             <div className="text-right">
-              <p>{c.sent_count} envios</p>
+              <p>{c.open_attempt_count ?? "—"} tentativas de abertura</p>
               <p className="text-xs text-muted-foreground">
                 {c.last_sent_at ? new Date(c.last_sent_at).toLocaleDateString("pt-BR") : "—"}
               </p>

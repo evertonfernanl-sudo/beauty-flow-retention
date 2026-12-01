@@ -7,14 +7,14 @@ const CampaignPayload = z.object({
   segment: z.string().trim().min(1).max(40),
   template_id: z.string().uuid().nullable().optional(),
   message_body: z.string().trim().min(1).max(4000),
-  sent_count: z.number().int().min(0).max(100_000),
+  open_attempt_count: z.number().int().min(0).max(100_000),
 });
 
 // Enqueue a campaign record job. Worker writes the row using service_role.
 // Frontend keeps the wa.me window.open loop (real WhatsApp API plugs here later).
 export const enqueueCampaignRecord = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) => CampaignPayload.parse(input))
+  .validator((input) => CampaignPayload.parse(input))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     const { data: profile } = await supabase
@@ -27,7 +27,7 @@ export const enqueueCampaignRecord = createServerFn({ method: "POST" })
     const { data: jobId, error } = await supabase.rpc("enqueue_job", {
       _company_id: profile.company_id,
       _type: "campaign.record",
-      _payload: data as never,
+      _payload: { ...data, record_once: true },
       _priority: 5,
     });
     if (error) throw new Error(error.message);

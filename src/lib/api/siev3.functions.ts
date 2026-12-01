@@ -11,7 +11,7 @@ const RegisterInput = z.object({
 
 export const registerImportV3 = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((i) => RegisterInput.parse(i))
+  .validator((i) => RegisterInput.parse(i))
   .handler(async ({ data, context }) => {
     try {
       const { supabase, userId } = context;
@@ -46,12 +46,13 @@ export const registerImportV3 = createServerFn({ method: "POST" })
 
 export const applyRowV3 = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((i) => z.object({ rowId: z.string().uuid() }).parse(i))
+  .validator((i) => z.object({ rowId: z.string().uuid() }).parse(i))
   .handler(async ({ data, context }) => {
     const { applyRow } = await import("@/lib/api/v3/pipeline.server");
     const result = await applyRow(context.supabase as any, { rowId: data.rowId });
 
-    if (result && result.ok) {
+    let projectionPending = false;
+    if (result.ok) {
       try {
         const { data: row, error: rowErr } = await context.supabase
           .from("v3_import_rows")
@@ -68,6 +69,7 @@ export const applyRowV3 = createServerFn({ method: "POST" })
             canonicalData: row.canonical as any,
             suggestions: row.suggestions as any,
             appliedResult: {
+              trackedOrigin: (row.applied_result as any)?.tracked_origin === true,
               transactionId: (row.applied_result as any)?.transaction_id,
               clientId: row.resolved_client_id,
               serviceId: row.resolved_service_id,
@@ -75,24 +77,23 @@ export const applyRowV3 = createServerFn({ method: "POST" })
             }
           };
 
-          // Executa a projeção de negócios de forma síncrona/esperada para garantir execução em ambientes serverless
-          try {
-            await projectV3RowToBusiness(context.supabase as any, projCtx);
-          } catch (err) {
-            console.error("[applyRowV3 PROJECTION ERROR]:", err);
-          }
+          const projection = await projectV3RowToBusiness(context.supabase, projCtx);
+          projectionPending = !projection.success;
+        } else {
+          projectionPending = true;
         }
       } catch (err) {
         console.error("[applyRowV3 PROJECTION DISPATCH ERROR]:", err);
+        projectionPending = true;
       }
     }
 
-    return result;
+    return { ...result, projectionPending };
   });
 
 export const deleteImportV3 = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((i) => z.object({ importId: z.string().uuid(), storagePath: z.string().optional() }).parse(i))
+  .validator((i) => z.object({ importId: z.string().uuid(), storagePath: z.string().optional() }).parse(i))
   .handler(async ({ data, context }) => {
     if (data.storagePath) await context.supabase.storage.from("imports").remove([data.storagePath]);
     const { error } = await context.supabase.from("v3_imports").delete().eq("id", data.importId);
@@ -102,13 +103,13 @@ export const deleteImportV3 = createServerFn({ method: "POST" })
 
 export const updateRowV3 = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((i) => z.object({
+  .validator((i) => z.object({
     rowId: z.string().uuid(),
     updates: z.object({
       resolved_client_id: z.string().uuid().nullable().optional(),
       resolved_service_id: z.string().uuid().nullable().optional(),
       status: z.enum(["OK", "LINE_FAILED", "LINE_REVIEW", "applied", "skipped"]).optional(),
-      suggestions: z.record(z.any()).optional(),
+      suggestions: z.record(z.string(), z.any()).optional(),
     }),
     auditEvent: z.string().min(1),
     auditReason: z.string().min(1),

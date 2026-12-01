@@ -5,12 +5,10 @@ import { projectFinancial } from "./projections/financial";
 import { projectAppointments } from "./projections/appointments";
 import { projectClients } from "./projections/clients";
 import { projectRetention } from "./projections/retention";
-import { projectBehavior } from "./projections/behavior";
-import { projectLearning } from "./projections/learning";
 
 export async function projectV3RowToBusiness(
   sb: SupabaseClient<Database>,
-  context: ProjectionContext
+  context: ProjectionContext,
 ): Promise<{ success: boolean; durationMs: number; errors: Array<{ projection: string; message: string }> }> {
   const startTime = Date.now();
   console.log(`[PROJECTION ORCHESTRATOR] Iniciando ciclo para RowID=${context.rowId}, CompanyID=${context.companyId}`);
@@ -20,8 +18,14 @@ export async function projectV3RowToBusiness(
     { name: "projectAppointments", fn: projectAppointments },
     { name: "projectClients", fn: projectClients },
     { name: "projectRetention", fn: projectRetention },
-    { name: "projectBehavior", fn: projectBehavior },
-    { name: "projectLearning", fn: projectLearning },
+    {
+      name: "projectBehaviorAndLearning",
+      fn: async () => {
+        if (!context.appliedResult.trackedOrigin) return;
+        const { error } = await sb.rpc("project_v3_behavior_and_learning", { p_row_id: context.rowId });
+        if (error) throw error;
+      },
+    },
   ];
 
   const errors: Array<{ projection: string; message: string }> = [];
