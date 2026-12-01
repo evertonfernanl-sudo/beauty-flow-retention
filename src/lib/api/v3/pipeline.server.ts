@@ -1543,6 +1543,7 @@ function daysBetween(a: string, b: string): number {
 
 export type TerminalReason =
   | "SCHEMA_MISMATCH"
+  | "PROCESSING_FAILED"
   | "HEADER_FAILED"
   | "MAP_FAILED"
   | "OCR_TIMEOUT"
@@ -1558,7 +1559,7 @@ export function computeFinalState(stats: {
   review: number;
 }): FinalState {
   // Precedência determinística (Item 3)
-  if (stats.terminal === "SCHEMA_MISMATCH") return "FAILED";
+  if (stats.terminal === "SCHEMA_MISMATCH" || stats.terminal === "PROCESSING_FAILED") return "FAILED";
   if (stats.terminal === "HEADER_FAILED" || stats.headerFailed) return "FAILED";
   if (stats.terminal === "MAP_FAILED") return "FAILED";
   if (stats.terminal === "OCR_TIMEOUT") return "REVIEW";
@@ -2224,6 +2225,7 @@ export async function runPipeline(
 
   } catch (err: any) {
     lastError = err?.message ?? String(err);
+    terminal ??= "PROCESSING_FAILED";
     throw err;
   } finally {
     // Item 3 — computeFinalState é SEMPRE executado.

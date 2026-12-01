@@ -888,8 +888,10 @@ function ImportV3Page() {
                 <div className="flex items-center gap-3 justify-between md:justify-end">
                   {(() => {
                     const homologation: HomologationStatus =
-                      (imp.homologation_status as HomologationStatus | null | undefined) ??
-                      (imp.final_state ? toHomologationStatus(imp.final_state as any) : "PENDENTE");
+                      imp.last_error || imp.status === "failed"
+                        ? "REJEITADA"
+                        : (imp.homologation_status as HomologationStatus | null | undefined) ??
+                          (imp.final_state ? toHomologationStatus(imp.final_state as any) : "PENDENTE");
                     const variant =
                       homologation === "APROVADA" ? "default" :
                       homologation === "REJEITADA" ? "destructive" :
