@@ -92,7 +92,7 @@ export function MensageriaPage() {
             A mensagem certa, para a pessoa certa, no momento certo.
           </p>
         </div>
-        {companyId && (
+        {isAdmin && companyId && (
           <EnqueueButton
             companyId={companyId}
             onDone={() => qc.invalidateQueries({ queryKey: ["mie"] })}
@@ -145,7 +145,7 @@ export function MensageriaPage() {
         </TabsList>
       </Tabs>
 
-      {tab === "fila" && companyId && <Fila companyId={companyId} />}
+      {tab === "fila" && companyId && <Fila companyId={companyId} canGenerate={isAdmin} />}
       {tab === "templates" && companyId && <Templates companyId={companyId} canEdit={isAdmin} />}
       {isAdmin && tab === "dashboard" && companyId && (
         <Dashboard companyId={companyId} plan={profile?.company?.plan ?? "starter"} />
@@ -214,7 +214,7 @@ type QueueRow = {
   template_id: string | null;
 };
 
-function Fila({ companyId }: { companyId: string }) {
+function Fila({ companyId, canGenerate }: { companyId: string; canGenerate: boolean }) {
   const qc = useQueryClient();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<QueueRow | null>(null);
@@ -365,7 +365,9 @@ function Fila({ companyId }: { companyId: string }) {
         </div>
       ) : (list.data ?? []).length === 0 ? (
         <div className="py-16 text-center text-sm text-muted-foreground">
-          Fila vazia. Clique em "Gerar fila do RIE" para criar mensagens a partir das oportunidades.
+          {canGenerate
+                ? 'Fila vazia. Clique em "Gerar fila do RIE" para criar mensagens a partir das oportunidades.'
+                : "Fila vazia. A equipe administrativa pode gerar mensagens a partir das oportunidades."}
         </div>
       ) : (
         <ul className="divide-y">
