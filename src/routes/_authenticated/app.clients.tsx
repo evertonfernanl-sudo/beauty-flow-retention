@@ -680,7 +680,7 @@ function ClientsPage() {
       <div className="flex-1 min-w-0">
         {mainTab === "oportunidades" && (
           <div className="space-y-6">
-            <header className="flex flex-wrap items-end justify-between gap-4">
+            <header className="app-section-header bg-background py-2 flex flex-wrap items-end justify-between gap-4">
               <div>
                 <h1 className="text-2xl font-semibold tracking-tight">Clientes & Recorrência</h1>
                 <p className="text-sm text-muted-foreground">
@@ -893,7 +893,7 @@ function ClientsPage() {
                   <p className="text-sm text-muted-foreground">Ajuste a busca ou aplique outro filtro.</p>
                 </div>
               ) : (
-                <div className="overflow-x-scroll overflow-y-auto -mx-4 lg:mx-0 border-t border-b max-h-[calc(100vh-360px)]">
+                <div className="isolate overflow-x-scroll overflow-y-auto -mx-4 lg:mx-0 border-t border-b max-h-[calc(100vh-360px)]">
                   <div className="min-w-[1100px] divide-y">
 
                     {/* Header */}
@@ -1036,7 +1036,7 @@ function ClientsPage() {
 
         {mainTab === "fornecedores" && (
           <div className="space-y-6">
-            <header className="flex flex-wrap items-end justify-between gap-4">
+            <header className="app-section-header bg-background py-2 flex flex-wrap items-end justify-between gap-4">
               <div>
                 <h1 className="text-2xl font-semibold tracking-tight">Fornecedores</h1>
                 <p className="text-sm text-muted-foreground">

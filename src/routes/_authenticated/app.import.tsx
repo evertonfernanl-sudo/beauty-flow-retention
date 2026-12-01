@@ -768,83 +768,85 @@ function ImportV3Page() {
 
   return (
     <div className="space-y-6 max-w-6xl">
-      <div>
-        <h1 className="text-2xl font-semibold flex items-center gap-2">
-          <Sparkles className="h-6 w-6 text-primary" /> Import (SIE V3)
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Pipeline determinístico em camadas. Modelo Canônico é a fonte operacional;
-          o Snapshot Original é imutável e usado apenas para auditoria e restauração.
-        </p>
-      </div>
+      <section className="space-y-6" aria-labelledby="import-heading">
+        <header className="app-section-header bg-background py-2">
+          <h1 id="import-heading" className="text-2xl font-semibold flex items-center gap-2">
+            <Sparkles className="h-6 w-6 text-primary" /> Import (SIE V3)
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Pipeline determinístico em camadas. Modelo Canônico é a fonte operacional;
+            o Snapshot Original é imutável e usado apenas para auditoria e restauração.
+          </p>
+        </header>
 
-      <Card className="p-4 flex items-center gap-3 flex-wrap">
-        <Button onClick={() => fileRef.current?.click()} disabled={uploading} className="gap-2">
-          <Upload className="h-4 w-4" /> {uploading ? "Processando…" : "Enviar arquivo (CSV / XLSX / PDF)"}
-        </Button>
-        <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls,.pdf" className="hidden"
-               onChange={(e) => e.target.files?.[0] && onPick(e.target.files[0])} />
-        <Badge variant="outline" className="gap-1"><ShieldCheck className="h-3 w-3" /> Determinístico</Badge>
-        <Badge variant="outline">NTIEB v1.0</Badge>
-      </Card>
+        <Card className="p-4 flex items-center gap-3 flex-wrap">
+          <Button onClick={() => fileRef.current?.click()} disabled={uploading} className="gap-2">
+            <Upload className="h-4 w-4" /> {uploading ? "Processando…" : "Enviar arquivo (CSV / XLSX / PDF)"}
+          </Button>
+          <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls,.pdf" className="hidden"
+                 onChange={(e) => e.target.files?.[0] && onPick(e.target.files[0])} />
+          <Badge variant="outline" className="gap-1"><ShieldCheck className="h-3 w-3" /> Determinístico</Badge>
+          <Badge variant="outline">NTIEB v1.0</Badge>
+        </Card>
 
-      {/* PDF to CSV Direct Converter Tool */}
-      <Card className="p-5 border border-primary/20 bg-primary/5">
-        <input
-          ref={convertFileRef}
-          type="file"
-          accept=".pdf"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) onConvertPdf(f);
-          }}
-        />
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            const f = e.dataTransfer.files?.[0];
-            if (f) onConvertPdf(f);
-          }}
-          className="border-2 border-dashed border-primary/30 rounded-lg p-6 flex items-center justify-between gap-3 flex-wrap hover:border-primary/60 transition cursor-pointer"
-          onClick={() => convertFileRef.current?.click()}
-        >
-          <div className="flex items-center gap-3">
-            <Sparkles className="h-8 w-8 text-primary animate-pulse" />
-            <div>
-              <div className="font-semibold text-primary">
-                Ferramenta: Converter PDF diretamente para Planilha (CSV)
-              </div>
-              <div className="text-xs text-muted-foreground mt-0.5">
-                Arraste um PDF (nativo ou escaneado) ou clique aqui para baixar sua tabela limpa de dados em CSV. 
-                Nenhuma regra de negócio (clientes, transações ou deduplicação) será aplicada.
+        {/* PDF to CSV Direct Converter Tool */}
+        <Card className="p-5 border border-primary/20 bg-primary/5">
+          <input
+            ref={convertFileRef}
+            type="file"
+            accept=".pdf"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) onConvertPdf(f);
+            }}
+          />
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const f = e.dataTransfer.files?.[0];
+              if (f) onConvertPdf(f);
+            }}
+            className="border-2 border-dashed border-primary/30 rounded-lg p-6 flex items-center justify-between gap-3 flex-wrap hover:border-primary/60 transition cursor-pointer"
+            onClick={() => convertFileRef.current?.click()}
+          >
+            <div className="flex items-center gap-3">
+              <Sparkles className="h-8 w-8 text-primary animate-pulse" />
+              <div>
+                <div className="font-semibold text-primary">
+                  Ferramenta: Converter PDF diretamente para Planilha (CSV)
+                </div>
+                <div className="text-xs text-muted-foreground mt-0.5">
+                  Arraste um PDF (nativo ou escaneado) ou clique aqui para baixar sua tabela limpa de dados em CSV.
+                  Nenhuma regra de negócio (clientes, transações ou deduplicação) será aplicada.
+                </div>
               </div>
             </div>
+            <Button
+              variant="outline"
+              className="border-primary/40 hover:bg-primary/10 text-primary"
+              onClick={(e) => {
+                e.stopPropagation();
+                convertFileRef.current?.click();
+              }}
+              disabled={converting}
+            >
+              {converting ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" /> Convertendo…
+                </>
+              ) : (
+                <>
+                  <FileSpreadsheet className="h-4 w-4 mr-2" /> Converter PDF
+                </>
+              )}
+            </Button>
           </div>
-          <Button 
-            variant="outline"
-            className="border-primary/40 hover:bg-primary/10 text-primary"
-            onClick={(e) => {
-              e.stopPropagation();
-              convertFileRef.current?.click();
-            }} 
-            disabled={converting}
-          >
-            {converting ? (
-              <>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" /> Convertendo…
-              </>
-            ) : (
-              <>
-                <FileSpreadsheet className="h-4 w-4 mr-2" /> Converter PDF
-              </>
-            )}
-          </Button>
-        </div>
-      </Card>
+        </Card>
+      </section>
 
       <div className="space-y-4">
         {(importsQ.data ?? []).map((imp) => {
@@ -854,7 +856,7 @@ function ImportV3Page() {
             <Card key={imp.id} className={`p-4 transition-all ${isExpanded ? "border-primary ring-1 ring-primary/20" : "hover:bg-muted/10 cursor-pointer"}`}
                   onClick={() => !isExpanded && setSelected(imp.id)}>
               {/* Cabeçalho do Extrato / Importação */}
-              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+              <div className={`flex flex-col md:flex-row md:items-center md:justify-between gap-3 ${isExpanded ? "app-section-header bg-card -mt-4 pt-4 pb-2" : ""}`}>
                 <div className="flex-1 min-w-0" onClick={(e) => { if (isExpanded) { e.stopPropagation(); setSelected(null); } }}>
                   <div className="font-semibold text-sm truncate flex items-center gap-1.5 text-foreground cursor-pointer">
                     <FileText className="h-4 w-4 text-primary" /> {imp.filename}

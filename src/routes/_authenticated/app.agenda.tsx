@@ -633,97 +633,98 @@ function AgendaPage() {
 
   return (
     <div className="space-y-6 pb-24">
-      {/* === AGENDA === */}
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Agenda</h1>
-          <p className="text-sm text-muted-foreground">{agendaRange.label}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => setNewApptOpen(true)} className="hidden md:flex">
-            <Plus className="h-4 w-4 mr-1" /> Agendar
+      <section className="space-y-4" aria-labelledby="agenda-heading">
+        <header className="app-section-header bg-background py-2 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 id="agenda-heading" className="text-2xl font-semibold tracking-tight">Agenda</h1>
+            <p className="text-sm text-muted-foreground">{agendaRange.label}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={() => setNewApptOpen(true)} className="hidden md:flex">
+              <Plus className="h-4 w-4 mr-1" /> Agendar
+            </Button>
+            {isAdm && (
+              <Button onClick={() => setBlockDialogOpen(true)} variant="outline" className="hidden md:flex">
+                <X className="h-4 w-4 mr-1" /> Bloquear Horário
+              </Button>
+            )}
+            <PeriodFilter
+              value={agendaPeriod}
+              onChange={setAgendaPeriod}
+              months={apptHistory.data?.months ?? []}
+              years={apptHistory.data?.years ?? []}
+            />
+          </div>
+        </header>
+
+        {/* Mobile Actions: placed below date filters and before daily list */}
+        <div className="flex flex-col gap-2 md:hidden w-full">
+          <Button onClick={() => setNewApptOpen(true)} className="w-full">
+            <Plus className="h-4 w-4 mr-1" /> Novo Agendamento
           </Button>
           {isAdm && (
-            <Button onClick={() => setBlockDialogOpen(true)} variant="outline" className="hidden md:flex">
+            <Button onClick={() => setBlockDialogOpen(true)} variant="outline" className="w-full">
               <X className="h-4 w-4 mr-1" /> Bloquear Horário
             </Button>
           )}
-          <PeriodFilter
-            value={agendaPeriod}
-            onChange={setAgendaPeriod}
-            months={apptHistory.data?.months ?? []}
-            years={apptHistory.data?.years ?? []}
-          />
-        </div>
-      </header>
-
-      {/* Mobile Actions: placed below date filters and before daily list */}
-      <div className="flex flex-col gap-2 md:hidden w-full">
-        <Button onClick={() => setNewApptOpen(true)} className="w-full">
-          <Plus className="h-4 w-4 mr-1" /> Novo Agendamento
-        </Button>
-        {isAdm && (
-          <Button onClick={() => setBlockDialogOpen(true)} variant="outline" className="w-full">
-            <X className="h-4 w-4 mr-1" /> Bloquear Horário
-          </Button>
-        )}
-      </div>
-
-      <Card className="p-4 space-y-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Buscar cliente, telefone ou serviço..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-9"
-            />
-          </div>
-          <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as StatusFilter)}>
-            <SelectTrigger className="w-[180px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">Todos os status</SelectItem>
-              <SelectItem value="SCHEDULED">Agendados</SelectItem>
-              <SelectItem value="CONFIRMED">Confirmados</SelectItem>
-              <SelectItem value="COMPLETED">Concluídos</SelectItem>
-              <SelectItem value="CANCELLED">Cancelados</SelectItem>
-              <SelectItem value="NO_SHOW">Faltas</SelectItem>
-            </SelectContent>
-          </Select>
         </div>
 
-        {list.isLoading ? (
-          <p className="text-sm text-muted-foreground py-12 text-center">Carregando…</p>
-        ) : !filtered.length ? (
-          <div className="py-16 text-center">
-            <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-secondary text-primary">
-              <CalendarIcon className="h-5 w-5" />
+        <Card className="p-4 space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Buscar cliente, telefone ou serviço..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="pl-9"
+              />
             </div>
-            <p className="mt-3 font-medium">Nada agendado neste período</p>
-            <p className="text-sm text-muted-foreground">
-              Aproveite para cadastrar o próximo atendimento.
-            </p>
+            <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as StatusFilter)}>
+              <SelectTrigger className="w-[180px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">Todos os status</SelectItem>
+                <SelectItem value="SCHEDULED">Agendados</SelectItem>
+                <SelectItem value="CONFIRMED">Confirmados</SelectItem>
+                <SelectItem value="COMPLETED">Concluídos</SelectItem>
+                <SelectItem value="CANCELLED">Cancelados</SelectItem>
+                <SelectItem value="NO_SHOW">Faltas</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
-        ) : (
-          <GroupedList
-            items={filtered}
-            mode={agendaPeriod.mode}
-            onComplete={markCompleted}
-            onConfirm={confirmAppointment}
-            onChanged={() =>
-              queryClient.invalidateQueries({ queryKey: ["appointments", companyId] })
-            }
-            services={services.data ?? []}
-            professionals={professionals.data ?? []}
-            shouldRestrictAgenda={shouldRestrictAgenda}
-            myProfessional={myProfessional}
-            onSendFeedback={setFeedbackAppt}
-          />
-        )}
-      </Card>
+
+          {list.isLoading ? (
+            <p className="text-sm text-muted-foreground py-12 text-center">Carregando…</p>
+          ) : !filtered.length ? (
+            <div className="py-16 text-center">
+              <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-secondary text-primary">
+                <CalendarIcon className="h-5 w-5" />
+              </div>
+              <p className="mt-3 font-medium">Nada agendado neste período</p>
+              <p className="text-sm text-muted-foreground">
+                Aproveite para cadastrar o próximo atendimento.
+              </p>
+            </div>
+          ) : (
+            <GroupedList
+              items={filtered}
+              mode={agendaPeriod.mode}
+              onComplete={markCompleted}
+              onConfirm={confirmAppointment}
+              onChanged={() =>
+                queryClient.invalidateQueries({ queryKey: ["appointments", companyId] })
+              }
+              services={services.data ?? []}
+              professionals={professionals.data ?? []}
+              shouldRestrictAgenda={shouldRestrictAgenda}
+              myProfessional={myProfessional}
+              onSendFeedback={setFeedbackAppt}
+            />
+          )}
+        </Card>
+      </section>
 
       {/* Hidden dialog wired to be opened externally (kept for parity) */}
       <Dialog open={newApptOpen} onOpenChange={(open) => {
@@ -849,7 +850,7 @@ function AgendaPage() {
 
       {/* === SECTION 1: ESTIMATIVA + CASH FLOW === */}
       <Card className="p-5 shadow-soft">
-        <div className="flex items-center justify-between gap-3 mb-3">
+        <div className="app-section-header bg-card -mt-5 pt-5 pb-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <TrendingUp className="h-4 w-4 text-primary" />
             <h2 className="font-semibold text-[15px]">Estimativa de faturamento do mês</h2>
@@ -903,7 +904,7 @@ function AgendaPage() {
 
       {/* === SECTION 2: DESPESAS === */}
       <Card className="p-5 shadow-soft space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="app-section-header bg-card -mt-5 pt-5 pb-2 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <ArrowDown className="h-4 w-4 text-destructive" />
             <h2 className="font-semibold text-[15px]">Despesas · {expensesRange.label.toLowerCase()}</h2>
@@ -932,7 +933,7 @@ function AgendaPage() {
 
       {/* === SECTION 3: RECEITAS === */}
       <Card className="p-5 shadow-soft space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="app-section-header bg-card -mt-5 pt-5 pb-2 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <ArrowUp className="h-4 w-4 text-success" />
             <h2 className="font-semibold text-[15px]">Receitas · {incomeRange.label.toLowerCase()}</h2>

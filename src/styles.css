@@ -183,3 +183,14 @@
 @utility shadow-glow {
   box-shadow: var(--shadow-glow);
 }
+
+.app-layout {
+  --app-toolbar-height: 4rem;
+}
+
+/* Each header stops at the end of its containing section or card. */
+.app-section-header {
+  position: sticky;
+  top: calc(var(--app-toolbar-height) + 1px);
+  z-index: 10;
+}

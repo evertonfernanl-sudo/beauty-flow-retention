@@ -320,7 +320,7 @@ function RecorrenciaPage() {
       <div className="flex-1 min-w-0">
         {mainTab === "oportunidades" && (
           <div className="space-y-6">
-            <header>
+            <header className="app-section-header bg-background py-2">
               <div className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-primary uppercase tracking-wider">
                 <Sparkles className="h-3 w-3" /> Motor de Recorrência
               </div>

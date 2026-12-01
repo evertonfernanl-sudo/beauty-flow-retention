@@ -150,7 +150,7 @@ function TemplatesPanel() {
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
+      <CardHeader className="app-section-header bg-card flex flex-row items-center justify-between">
         <CardTitle className="text-base">Seus templates</CardTitle>
         <Button
           size="sm"
@@ -487,7 +487,7 @@ function CampaignsPanel() {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card>
-        <CardHeader>
+        <CardHeader className="app-section-header bg-card">
           <CardTitle className="text-base">Nova campanha</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -557,7 +557,7 @@ function CampaignsPanel() {
       </Card>
 
       <Card>
-        <CardHeader>
+        <CardHeader className="app-section-header bg-card">
           <CardTitle className="text-base">Preview</CardTitle>
         </CardHeader>
         <CardContent>

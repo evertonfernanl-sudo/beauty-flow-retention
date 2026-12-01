@@ -557,209 +557,210 @@ function VisaoGeral() {
 
   return (
     <div className="space-y-6 lg:space-y-8 pb-12">
-      {/* Header */}
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl lg:text-3xl font-semibold tracking-tight">
-            {greeting()}, {firstName ?? "tudo bem"}
-            <span className="text-primary"> 👋</span>
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Sua operação em um relance — {periodText ? periodText.toLowerCase() : ""}.
-          </p>
-        </div>
-        <Tabs
-          value={["today", "week", "year"].includes(period) ? period : ""}
-          onValueChange={(v) => {
-            setPeriod(v);
-          }}
-          className="w-auto"
-        >
-          <TabsList>
-            <TabsTrigger value="today">Hoje</TabsTrigger>
-            <TabsTrigger value="week">Semana</TabsTrigger>
-            <Select
-              value={period.includes("-") ? period : ""}
-              onValueChange={(v) => setPeriod(v)}
-            >
-              <SelectTrigger
-                className={`h-7 border-0 bg-transparent shadow-none px-3 py-1 text-sm font-medium ring-offset-background transition-all focus:ring-0 focus:ring-offset-0 focus-visible:ring-0 focus-visible:ring-offset-0 ${
-                  period.includes("-")
-                    ? "bg-background text-foreground shadow-sm font-semibold"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
+      <section className="space-y-6 lg:space-y-8" aria-labelledby="dashboard-heading">
+        <header className="app-section-header bg-background py-2 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h1 id="dashboard-heading" className="text-2xl lg:text-3xl font-semibold tracking-tight">
+              {greeting()}, {firstName ?? "tudo bem"}
+              <span className="text-primary"> 👋</span>
+            </h1>
+            <p className="text-sm text-muted-foreground mt-1">
+              Sua operação em um relance — {periodText ? periodText.toLowerCase() : ""}.
+            </p>
+          </div>
+          <Tabs
+            value={["today", "week", "year"].includes(period) ? period : ""}
+            onValueChange={(v) => {
+              setPeriod(v);
+            }}
+            className="w-auto"
+          >
+            <TabsList>
+              <TabsTrigger value="today">Hoje</TabsTrigger>
+              <TabsTrigger value="week">Semana</TabsTrigger>
+              <Select
+                value={period.includes("-") ? period : ""}
+                onValueChange={(v) => setPeriod(v)}
               >
-                <SelectValue placeholder="Mês" />
-              </SelectTrigger>
-              <SelectContent>
-                {monthsWithTransactions.data?.map((m) => (
-                  <SelectItem key={m.value} value={m.value}>
-                    {m.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <TabsTrigger value="year">Ano</TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </header>
+                <SelectTrigger
+                  className={`h-7 border-0 bg-transparent shadow-none px-3 py-1 text-sm font-medium ring-offset-background transition-all focus:ring-0 focus:ring-offset-0 focus-visible:ring-0 focus-visible:ring-offset-0 ${
+                    period.includes("-")
+                      ? "bg-background text-foreground shadow-sm font-semibold"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <SelectValue placeholder="Mês" />
+                </SelectTrigger>
+                <SelectContent>
+                  {monthsWithTransactions.data?.map((m) => (
+                    <SelectItem key={m.value} value={m.value}>
+                      {m.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <TabsTrigger value="year">Ano</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </header>
 
-      {/* KPI grid */}
-      <section className="grid gap-3 sm:gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
-        <Kpi
-          icon={DollarSign}
-          label="Receita"
-          value={loading ? null : formatBRL(data?.revenue ?? 0)}
-          delta={pct(data?.revenue, data?.revenuePrev)}
-          accent
-          to="/app/agenda"
-        />
-        <Kpi
-          icon={TrendingDown}
-          label="Despesa"
-          value={loading ? null : formatBRL(data?.expense ?? 0)}
-          delta={pct(data?.expense, data?.expensePrev)}
-          tone="warn"
-          invertDelta
-          to="/app/agenda"
-        />
-        <Kpi
-          icon={TrendingUp}
-          label="Lucro"
-          value={loading ? null : formatBRL(data?.profit ?? 0)}
-          delta={pct(data?.profit, data?.profitPrev)}
-          tone={data && data.profit >= 0 ? "default" : "warn"}
-          to="/app/agenda"
-        />
-        <Kpi
-          icon={Calendar}
-          label="Atendimentos"
-          value={loading ? null : String(data?.appointments ?? 0)}
-          delta={pct(data?.appointments, data?.appointmentsPrev)}
-          to="/app/agenda"
-        />
-        <Kpi
-          icon={Receipt}
-          label="Ticket médio"
-          value={loading ? null : formatBRL(data?.ticket ?? 0)}
-          delta={pct(data?.ticket, data?.ticketPrev)}
-          to="/app/agenda"
-        />
-        <Kpi
-          icon={Users}
-          label="Clientes ativos"
-          value={loading ? null : String(data?.activeClients ?? 0)}
-          to="/app/clients"
-          search={{ filter: "ACTIVE" }}
-        />
-        <Kpi
-          icon={AlertCircle}
-          label="Clientes p/ retorno"
-          value={loading ? null : String(data?.lateReturns ?? 0)}
-          tone={data && data.lateReturns > 0 ? "warn" : "default"}
-          to="/app/clients"
-          search={{ tab: "cadastro", filter: "RETURN" }}
-        />
-      </section>
+        {/* KPI grid */}
+        <section className="grid gap-3 sm:gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
+          <Kpi
+            icon={DollarSign}
+            label="Receita"
+            value={loading ? null : formatBRL(data?.revenue ?? 0)}
+            delta={pct(data?.revenue, data?.revenuePrev)}
+            accent
+            to="/app/agenda"
+          />
+          <Kpi
+            icon={TrendingDown}
+            label="Despesa"
+            value={loading ? null : formatBRL(data?.expense ?? 0)}
+            delta={pct(data?.expense, data?.expensePrev)}
+            tone="warn"
+            invertDelta
+            to="/app/agenda"
+          />
+          <Kpi
+            icon={TrendingUp}
+            label="Lucro"
+            value={loading ? null : formatBRL(data?.profit ?? 0)}
+            delta={pct(data?.profit, data?.profitPrev)}
+            tone={data && data.profit >= 0 ? "default" : "warn"}
+            to="/app/agenda"
+          />
+          <Kpi
+            icon={Calendar}
+            label="Atendimentos"
+            value={loading ? null : String(data?.appointments ?? 0)}
+            delta={pct(data?.appointments, data?.appointmentsPrev)}
+            to="/app/agenda"
+          />
+          <Kpi
+            icon={Receipt}
+            label="Ticket médio"
+            value={loading ? null : formatBRL(data?.ticket ?? 0)}
+            delta={pct(data?.ticket, data?.ticketPrev)}
+            to="/app/agenda"
+          />
+          <Kpi
+            icon={Users}
+            label="Clientes ativos"
+            value={loading ? null : String(data?.activeClients ?? 0)}
+            to="/app/clients"
+            search={{ filter: "ACTIVE" }}
+          />
+          <Kpi
+            icon={AlertCircle}
+            label="Clientes p/ retorno"
+            value={loading ? null : String(data?.lateReturns ?? 0)}
+            tone={data && data.lateReturns > 0 ? "warn" : "default"}
+            to="/app/clients"
+            search={{ tab: "cadastro", filter: "RETURN" }}
+          />
+        </section>
 
-      {/* Métricas de Planejamento Financeiro */}
-      <section className="grid gap-4 md:grid-cols-3">
-        {/* Card Estimativas */}
-        <Card className="p-5 shadow-soft border border-primary/10 bg-gradient-to-br from-card to-accent/10">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Estimativas ({periodText})
-            </h3>
-            <div className="bg-primary/10 text-primary p-1.5 rounded-lg">
-              <TrendingUp className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="bg-success/15 text-success p-1 rounded-full">
-                  <ArrowUpRight className="h-4 w-4" />
-                </div>
-                <span className="text-xs text-muted-foreground font-medium">Receita Estimada:</span>
+        {/* Métricas de Planejamento Financeiro */}
+        <section className="grid gap-4 md:grid-cols-3">
+          {/* Card Estimativas */}
+          <Card className="p-5 shadow-soft border border-primary/10 bg-gradient-to-br from-card to-accent/10">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Estimativas ({periodText})
+              </h3>
+              <div className="bg-primary/10 text-primary p-1.5 rounded-lg">
+                <TrendingUp className="h-4 w-4" />
               </div>
-              <span className="text-sm font-bold tabular-nums text-success">
-                {loading ? <Skeleton className="h-4 w-16 inline-block" /> : formatBRL(data?.receitaEstimada ?? 0)}
-              </span>
             </div>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="bg-warning/15 text-warning p-1 rounded-full">
-                  <ArrowDownRight className="h-4 w-4" />
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="bg-success/15 text-success p-1 rounded-full">
+                    <ArrowUpRight className="h-4 w-4" />
+                  </div>
+                  <span className="text-xs text-muted-foreground font-medium">Receita Estimada:</span>
                 </div>
-                <span className="text-xs text-muted-foreground font-medium">Despesa Estimada:</span>
+                <span className="text-sm font-bold tabular-nums text-success">
+                  {loading ? <Skeleton className="h-4 w-16 inline-block" /> : formatBRL(data?.receitaEstimada ?? 0)}
+                </span>
               </div>
-              <span className="text-sm font-bold tabular-nums text-warning">
-                {loading ? <Skeleton className="h-4 w-16 inline-block" /> : formatBRL(data?.despesaEstimada ?? 0)}
-              </span>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="bg-warning/15 text-warning p-1 rounded-full">
+                    <ArrowDownRight className="h-4 w-4" />
+                  </div>
+                  <span className="text-xs text-muted-foreground font-medium">Despesa Estimada:</span>
+                </div>
+                <span className="text-sm font-bold tabular-nums text-warning">
+                  {loading ? <Skeleton className="h-4 w-16 inline-block" /> : formatBRL(data?.despesaEstimada ?? 0)}
+                </span>
+              </div>
             </div>
-          </div>
-        </Card>
+          </Card>
 
-        {/* Card Seu Salário */}
-        <Card className="p-5 shadow-soft border border-primary/10 bg-gradient-to-br from-card to-accent/10">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Seu Salário
-            </h3>
-            <div className="bg-primary/10 text-primary p-1.5 rounded-lg">
-              <DollarSign className="h-4 w-4" />
+          {/* Card Seu Salário */}
+          <Card className="p-5 shadow-soft border border-primary/10 bg-gradient-to-br from-card to-accent/10">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Seu Salário
+              </h3>
+              <div className="bg-primary/10 text-primary p-1.5 rounded-lg">
+                <DollarSign className="h-4 w-4" />
+              </div>
             </div>
-          </div>
-          <div className="space-y-3">
-            <div>
-              <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Média Calculada</span>
-              <p className="text-2xl font-extrabold tracking-tight tabular-nums mt-0.5">
-                {loading ? <Skeleton className="h-8 w-32" /> : formatBRL(data?.salarioCalculado ?? 0)}
+            <div className="space-y-3">
+              <div>
+                <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Média Calculada</span>
+                <p className="text-2xl font-extrabold tracking-tight tabular-nums mt-0.5">
+                  {loading ? <Skeleton className="h-8 w-32" /> : formatBRL(data?.salarioCalculado ?? 0)}
+                </p>
+              </div>
+
+              <div className="border-t pt-2 flex items-center justify-between">
+                <span className="text-xs text-muted-foreground font-medium">Suas despesas no período:</span>
+                <span className="text-xs font-bold tabular-nums text-foreground">
+                  {loading ? <Skeleton className="h-4 w-16 inline-block" /> : formatBRL(data?.expensePersonalPeriod ?? 0)}
+                </span>
+              </div>
+
+              <p className="text-[11px] text-muted-foreground leading-relaxed pt-1">
+                Média das despesas pessoais dos últimos 3 meses ({periodText} e 2 anteriores).
               </p>
             </div>
-            
-            <div className="border-t pt-2 flex items-center justify-between">
-              <span className="text-xs text-muted-foreground font-medium">Suas despesas no período:</span>
-              <span className="text-xs font-bold tabular-nums text-foreground">
-                {loading ? <Skeleton className="h-4 w-16 inline-block" /> : formatBRL(data?.expensePersonalPeriod ?? 0)}
-              </span>
-            </div>
+          </Card>
 
-            <p className="text-[11px] text-muted-foreground leading-relaxed pt-1">
-              Média das despesas pessoais dos últimos 3 meses ({periodText} e 2 anteriores).
-            </p>
-          </div>
-        </Card>
-
-        {/* Card Retirada */}
-        <Card 
-          className="p-5 shadow-soft border border-primary/15 bg-gradient-to-br from-card to-primary/5 cursor-pointer hover:border-primary/40 transition-all duration-200"
-          onClick={() => setRetiradaDialogOpen(true)}
-        >
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-primary">
-              Retirada Disponível ({periodText})
-            </h3>
-            <div className="bg-primary/15 text-primary p-1.5 rounded-lg">
-              <ArrowUpRight className="h-4 w-4" />
+          {/* Card Retirada */}
+          <Card
+            className="p-5 shadow-soft border border-primary/15 bg-gradient-to-br from-card to-primary/5 cursor-pointer hover:border-primary/40 transition-all duration-200"
+            onClick={() => setRetiradaDialogOpen(true)}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-primary">
+                Retirada Disponível ({periodText})
+              </h3>
+              <div className="bg-primary/15 text-primary p-1.5 rounded-lg">
+                <ArrowUpRight className="h-4 w-4" />
+              </div>
             </div>
-          </div>
-          <div>
-            <p className="text-2xl font-extrabold tracking-tight text-primary tabular-nums">
-              {loading ? <Skeleton className="h-8 w-32" /> : formatBRL(data?.retiradaPermitida ?? 0)}
-            </p>
-            <p className="text-[11px] text-muted-foreground mt-2 leading-relaxed">
-              Composto por sobras do salário e lucro anterior. **Clique para ver o detalhamento.**
-            </p>
-          </div>
-        </Card>
+            <div>
+              <p className="text-2xl font-extrabold tracking-tight text-primary tabular-nums">
+                {loading ? <Skeleton className="h-8 w-32" /> : formatBRL(data?.retiradaPermitida ?? 0)}
+              </p>
+              <p className="text-[11px] text-muted-foreground mt-2 leading-relaxed">
+                Composto por sobras do salário e lucro anterior. **Clique para ver o detalhamento.**
+              </p>
+            </div>
+          </Card>
+        </section>
       </section>
 
-      {/* Charts */}
+{/* Charts */}
       <section className="grid gap-4 lg:gap-6 lg:grid-cols-3">
         {/* Receita */}
         <Card className="p-5 shadow-soft lg:col-span-2">
-          <div className="mb-4 flex items-center justify-between">
+          <div className="app-section-header bg-card -mt-5 pt-5 pb-4 flex items-center justify-between">
             <div>
               <h2 className="font-semibold text-[15px]">Receita · últimos 6 meses</h2>
               <p className="text-xs text-muted-foreground mt-0.5">
@@ -828,7 +829,7 @@ function VisaoGeral() {
 
         {/* Top serviços */}
         <Card className="p-5 shadow-soft">
-          <div className="mb-4">
+          <div className="app-section-header bg-card -mt-5 pt-5 pb-4">
             <h2 className="font-semibold text-[15px]">Top serviços</h2>
             <p className="text-xs text-muted-foreground mt-0.5">Por receita histórica</p>
           </div>
@@ -887,7 +888,7 @@ function VisaoGeral() {
 
         {/* Atendimentos por dia */}
         <Card className="p-5 shadow-soft lg:col-span-3">
-          <div className="mb-4">
+          <div className="app-section-header bg-card -mt-5 pt-5 pb-4">
             <h2 className="font-semibold text-[15px]">Atendimentos por dia</h2>
             <p className="text-xs text-muted-foreground mt-0.5">{periodText}</p>
           </div>

@@ -618,7 +618,7 @@ function UsersTab({
   return (
     <div className="space-y-5">
       <Card className="p-5 shadow-soft">
-        <div className="flex items-center justify-between mb-4">
+        <div className="app-section-header bg-card -mt-5 pt-5 pb-4 flex items-center justify-between">
           <div>
             <h2 className="font-semibold text-[15px]">Membros da equipe</h2>
             <p className="text-xs text-muted-foreground">
@@ -1426,7 +1426,7 @@ function BillingTab({ companyId }: { companyId?: string }) {
   return (
     <div className="space-y-5">
       <Card className="p-5 shadow-soft">
-        <h2 className="font-semibold text-[15px] mb-4">Assinatura</h2>
+        <h2 className="font-semibold text-[15px] app-section-header bg-card -mt-5 pt-5 pb-4">Assinatura</h2>
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
           <Info label="Plano" value={(sub.data as any)?.plans?.name ?? "—"} />
           <Info label="Valor" value={formatBRL(Number(sub.data?.amount ?? 0)) + "/mês"} />
@@ -1461,7 +1461,7 @@ function BillingTab({ companyId }: { companyId?: string }) {
       </Card>
 
       <Card className="p-5 shadow-soft">
-        <h2 className="font-semibold text-[15px] mb-3">Histórico de faturas</h2>
+        <h2 className="font-semibold text-[15px] app-section-header bg-card -mt-5 pt-5 pb-3">Histórico de faturas</h2>
         {!invoices.data?.length ? (
           <Empty text="Sem faturas ainda. Suas cobranças aparecerão aqui." />
         ) : (
@@ -1543,7 +1543,7 @@ function PreferencesTab({ companyId, qc }: { companyId?: string; qc: any }) {
 
   return (
     <Card className="p-6 shadow-soft space-y-4">
-      <h2 className="font-semibold text-[15px]">Preferências</h2>
+      <h2 className="font-semibold text-[15px] app-section-header bg-card -mt-6 pt-6 pb-2">Preferências</h2>
       <div className="grid sm:grid-cols-2 gap-3">
         <Field label="Idioma">
           <Select value={local.language} onValueChange={(v) => setLocal({ ...local, language: v })}>
@@ -1970,7 +1970,7 @@ function ServicesTab({ companyId, qc }: { companyId?: string; qc: any }) {
 
   return (
     <div className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
+      <header className="app-section-header bg-background py-2 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="font-semibold text-lg tracking-tight">Serviços</h2>
           <p className="text-sm text-muted-foreground">

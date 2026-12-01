@@ -81,7 +81,7 @@ export function MensageriaPage() {
 
   return (
     <div className="space-y-6">
-      <header className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+      <header className="app-section-header bg-background py-2 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
           <div className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-primary uppercase tracking-wider">
             <Sparkles className="h-3 w-3" /> Messaging Intelligence Engine
