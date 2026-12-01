@@ -1,5 +1,6 @@
 import { collectPages } from "@/lib/paginate";
-import { addMonths, format, parseISO } from "date-fns";
+import { findAvailableAppointmentStart } from "@/lib/appointment-availability";
+import { addDays, addMonths, format, parseISO } from "date-fns";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -464,6 +465,65 @@ function AgendaPage() {
     form.setValue("price", sum);
   }, [selectedServiceIds]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  function requestSlotKey(values: Pick<z.infer<typeof schema>, "date" | "time" | "professional_id" | "service_ids">) {
+    return JSON.stringify([values.date, values.time, values.professional_id, values.service_ids]);
+  }
+
+  const [appointmentConflict, setAppointmentConflict] = useState<{
+    requestKey: string;
+    suggestion?: Date;
+  } | null>(null);
+  const conflict = appointmentConflict?.requestKey === requestSlotKey({
+    date: form.watch("date"),
+    time: form.watch("time"),
+    professional_id: form.watch("professional_id"),
+    service_ids: selectedServiceIds,
+  }) ? appointmentConflict : null;
+
+  async function suggestAppointmentStart(
+    company: string,
+    professional: string,
+    date: string,
+    after: Date,
+    duration: number,
+  ) {
+    const requestedDay = parseISO(date);
+    const days = Array.from({ length: 7 }, (_, index) =>
+      format(addDays(requestedDay, index), "yyyy-MM-dd"),
+    );
+    const schedule = await Promise.all(days.map((day) =>
+      supabase.rpc("public_booking_window", { p_company: company, p_day: day }),
+    ));
+    const windows = schedule.flatMap(({ data, error }) => {
+      if (error) throw error;
+      return (data ?? []).flatMap(({ opens_at, closes_at }) => {
+        if (!opens_at || !closes_at) return [];
+        const start = Date.parse(opens_at);
+        const end = Date.parse(closes_at);
+        return start < end ? [{ start, end }] : [];
+      });
+    }).sort((left, right) => left.start - right.start);
+
+    if (!windows.length) return null;
+    const busy = await collectPages((from, to) => supabase.from("appointments")
+      .select("start_datetime,end_datetime")
+      .eq("company_id", company)
+      .eq("professional_id", professional)
+      .in("status", ["SCHEDULED", "CONFIRMED", "COMPLETED", "BLOCKED"])
+      .lt("start_datetime", new Date(windows[windows.length - 1].end).toISOString())
+      .gt("end_datetime", new Date(windows[0].start).toISOString())
+      .order("start_datetime")
+      .order("id")
+      .range(from, to));
+
+    const earliest = Math.max(after.getTime() + 60_000, Date.now());
+    for (const window of windows) {
+      const start = findAvailableAppointmentStart(window.start, window.end, earliest, duration, busy);
+      if (start !== null) return new Date(start);
+    }
+    return null;
+  }
+
   async function onCreate(values: z.infer<typeof schema>) {
     if (!companyId) return;
     const selectedSvcs = values.service_ids
@@ -477,29 +537,46 @@ function AgendaPage() {
     const sumPrices = selectedSvcs.reduce((acc, s) => acc + Number(s.price ?? 0), 0);
     const customPrice = values.price !== undefined ? Number(values.price) : sumPrices;
 
+    setAppointmentConflict(null);
+    const professionalId = shouldRestrictAgenda ? myProfessional?.id ?? null : values.professional_id || null;
     let currentStart = startDt;
-    for (const svc of selectedSvcs) {
+    let totalDuration = 0;
+    const appointments = selectedSvcs.map((svc) => {
       const duration = svc.duration_minutes ?? 60;
+      totalDuration += duration;
       const endDt = new Date(currentStart.getTime() + duration * 60_000);
       const svcPrice = sumPrices > 0 ? customPrice * (Number(svc.price ?? 0) / sumPrices) : 0;
-      const { error } = await supabase.from("appointments").insert({
+      const appointment = {
         company_id: companyId,
         client_id: values.client_id,
         service_id: svc.id,
-        professional_id: shouldRestrictAgenda
-          ? (myProfessional?.id ?? null)
-          : values.professional_id || null,
+        professional_id: professionalId,
         start_datetime: currentStart.toISOString(),
         end_datetime: endDt.toISOString(),
         price: svcPrice,
         notes: values.notes || null,
-        status: "SCHEDULED",
-      });
-      if (error) {
-        toast.error(error.message);
-        return;
-      }
+        status: "SCHEDULED" as const,
+      };
       currentStart = endDt;
+      return appointment;
+    });
+    const { error } = await supabase.from("appointments").insert(appointments);
+    if (error) {
+      if (error.code === "23P01" && error.message.includes("exclude_overlapping_appointments")) {
+        const requestKey = requestSlotKey(values);
+        setAppointmentConflict({ requestKey });
+        if (professionalId) {
+          try {
+            const suggestion = await suggestAppointmentStart(companyId, professionalId, values.date, startDt, totalDuration);
+            if (suggestion) setAppointmentConflict({ requestKey, suggestion });
+          } catch {
+            toast.error("Não foi possível consultar o próximo horário disponível.");
+          }
+        }
+      } else {
+        toast.error(error.message);
+      }
+      return;
     }
     toast.success("Atendimento agendado!");
     form.reset({
@@ -639,7 +716,10 @@ function AgendaPage() {
       </Card>
 
       {/* Hidden dialog wired to be opened externally (kept for parity) */}
-      <Dialog open={newApptOpen} onOpenChange={setNewApptOpen}>
+      <Dialog open={newApptOpen} onOpenChange={(open) => {
+        if (!open) setAppointmentConflict(null);
+        setNewApptOpen(open);
+      }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Novo agendamento</DialogTitle>
@@ -720,6 +800,24 @@ function AgendaPage() {
               <Label>Observações</Label>
               <Textarea rows={2} {...form.register("notes")} />
             </div>
+            {conflict && (
+              <div role="status" className="space-y-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">
+                <p>Este profissional já tem um agendamento nesse horário.</p>
+                {form.formState.isSubmitting && !conflict.suggestion && <p>Buscando outro horário…</p>}
+                {conflict.suggestion && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => {
+                    const suggestion = conflict.suggestion;
+                    if (!suggestion) return;
+                    form.setValue("date", format(suggestion, "yyyy-MM-dd"), { shouldDirty: true });
+                    form.setValue("time", format(suggestion, "HH:mm"), { shouldDirty: true });
+                    setAppointmentConflict(null);
+                  }}>
+                    Usar {format(conflict.suggestion, "dd/MM 'às' HH:mm")}
+                  </Button>
+                )}
+                {!form.formState.isSubmitting && !conflict.suggestion && <p>Escolha outro horário na agenda.</p>}
+              </div>
+            )}
             <DialogFooter>
               <Button type="submit" disabled={form.formState.isSubmitting}>
                 Agendar
